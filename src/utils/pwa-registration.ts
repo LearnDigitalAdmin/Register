@@ -1,5 +1,5 @@
 // src/utils/pwa-registration.ts
-// MyRegister PWA Manager
+// Shule Yangu PWA Manager
 // Handles: SW registration, install prompt, updates, persistent storage,
 //          background sync registration, push permission, storage quota.
 
@@ -222,7 +222,7 @@ class PWAManager {
     window.dispatchEvent(
       new CustomEvent('pwa-update-available', {
         detail: {
-          message: 'A new version of MyRegister is ready.',
+          message: 'A new version of Shule Yangu is ready.',
           apply: () => {
             worker.postMessage({ type: 'SKIP_WAITING' });
           },
@@ -233,7 +233,7 @@ class PWAManager {
 
   // ── Full Init ─────────────────────────────────────────────────────────────
   async initialize(): Promise<void> {
-    console.log('[PWA] 🚀 Initialising MyRegister PWA...');
+    console.log('[PWA] 🚀 Initialising Shule Yangu PWA...');
 
     await this.registerServiceWorker();
     await this.requestPersistentStorage();

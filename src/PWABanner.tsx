@@ -48,7 +48,7 @@ export default function PWABanner() {
 
       {/* ── Update Available Toast ────────────────────────────────────── */}
       {isUpdateReady && (
-        <div style={{
+        <div className="pwa-update" style={{
           position: 'fixed', bottom: 88, left: '50%',
           transform: 'translateX(-50%)',
           background: '#1e2730', border: '1px solid rgba(255,255,255,.12)',
@@ -63,7 +63,7 @@ export default function PWABanner() {
           <div>
             <div style={{ fontWeight: 700, marginBottom: 2 }}>Update available</div>
             <div style={{ color: 'rgba(255,255,255,.5)', fontSize: 12 }}>
-              A new version of MyRegister is ready.
+              A new version of Shule Yangu is ready.
             </div>
           </div>
           <button
@@ -84,7 +84,7 @@ export default function PWABanner() {
 
       {/* ── Install Banner ────────────────────────────────────────────── */}
       {isInstallable && !isInstalled && !dismissed && (
-        <div style={{
+        <div className="pwa-install" style={{
           position: 'fixed', bottom: 88, right: 20,
           background: '#1e2730', border: '1px solid rgba(0,200,150,.25)',
           color: '#fff', borderRadius: 16,
@@ -95,13 +95,13 @@ export default function PWABanner() {
         }}>
           <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, marginBottom: 14 }}>
             <img
-              src="/icons/manifest-icon-192.maskable.png"
-              alt="MyRegister"
+              src="/icons/sy/icon-192.png"
+              alt="Shule Yangu"
               style={{ width: 44, height: 44, borderRadius: 10, flexShrink: 0 }}
             />
             <div>
               <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 4 }}>
-                Install MyRegister
+                Install Shule Yangu
               </div>
               <div style={{ fontSize: 12, color: 'rgba(255,255,255,.5)', lineHeight: 1.5 }}>
                 Add to your home screen for faster access and offline support.

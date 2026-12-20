@@ -1,8 +1,8 @@
-// MyRegister Service Worker
+// Shule Yangu (MyRegister) Service Worker
 // Samuhia Businesses / Cogvana
 // Plain vanilla SW — no Workbox, no build step needed.
 
-const CACHE_VERSION = 'myregister-v1.0.0';
+const CACHE_VERSION = 'shuleyangu-v2.0.0'; // bump on every deploy that changes cached shell assets; old caches are purged on activate
 const STATIC_CACHE  = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const IMAGE_CACHE   = `${CACHE_VERSION}-images`;
@@ -17,9 +17,10 @@ const PRECACHE_ASSETS = [
   '/offline.html',
   '/manifest.json',
   '/icon.svg',
-  '/icons/manifest-icon-192.maskable.png',
-  '/icons/manifest-icon-512.maskable.png',
-  '/icons/apple-icon-180.png',
+  '/icons/sy/icon.svg',
+  '/icons/sy/maskable-192.png',
+  '/icons/sy/maskable-512.png',
+  '/icons/sy/apple-touch-180.png',
 ];
 
 // Never cache these — auth, payments, live APIs

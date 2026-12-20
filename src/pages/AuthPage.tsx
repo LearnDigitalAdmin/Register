@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../AuthContext';
 import SignupWizard from '../components/SignupWizard';
 import ContactUs, { ContactButton } from '../components/ContactUs';
+import { useBrand } from '../useBrand';
 
 type Tab = 'login' | 'signup';
 
@@ -13,6 +14,7 @@ export default function AuthPage({ defaultTab = 'login' }: { defaultTab?: Tab })
   const [showContact, setShowContact] = useState(false);
   const navigate = useNavigate();
   const { signIn, signUp } = useAuth();
+  useBrand('shule');
 
   // Login state
   const [loginId, setLoginId] = useState(''); // email or phone
@@ -32,12 +34,12 @@ export default function AuthPage({ defaultTab = 'login' }: { defaultTab?: Tab })
   }
 
   return (
-    <div style={{ background: 'var(--ink)', minHeight: '100vh', display: 'grid', gridTemplateColumns: '1fr 1fr' }}>
+    <div className="auth-shell">
       {/* LEFT */}
-      <div style={{ background: 'linear-gradient(160deg,#0d1117 60%,#0a2e22)', borderRight: '1px solid rgba(255,255,255,.07)', padding: '52px 48px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+      <div className="auth-aside">
         <div>
           <div style={{ fontSize: 22, fontWeight: 800, color: '#fff', letterSpacing: -1, marginBottom: 6, cursor: 'pointer' }} onClick={() => navigate('/')}>
-            my<span style={{ color: 'var(--mint)' }}>register</span>
+            shule<span style={{ color: 'var(--mint)' }}>yangu</span>
           </div>
           <div style={{ fontSize: 11, fontWeight: 600, color: 'rgba(255,255,255,.3)', letterSpacing: 2, textTransform: 'uppercase', marginBottom: 40 }}>Kenya's School Platform</div>
           <h2 style={{ fontSize: 36, fontWeight: 800, color: '#fff', letterSpacing: -1.5, lineHeight: 1.1, marginBottom: 14 }}>
@@ -71,8 +73,11 @@ export default function AuthPage({ defaultTab = 'login' }: { defaultTab?: Tab })
       </div>
 
       {/* RIGHT */}
-      <div style={{ padding: 60, display: 'flex', alignItems: 'center', justifyContent: 'center', overflowY: 'auto' }}>
+      <div className="auth-main">
         <div style={{ width: '100%', maxWidth: 420 }}>
+          <div className="auth-m-brand" onClick={() => navigate('/')}>
+            <img src="/icons/sy/icon-96.png" alt="" /><div>shule<span>yangu</span></div>
+          </div>
           {/* Tabs */}
           <div style={{ display: 'flex', gap: 4, background: 'rgba(255,255,255,.05)', borderRadius: 10, padding: 4, marginBottom: 32 }}>
             {(['login', 'signup'] as Tab[]).map(t => (

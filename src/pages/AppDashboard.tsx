@@ -34,6 +34,9 @@ import StudentProfileModal from '../components/StudentProfileModal';
 import TermlyReportModal from '../components/TermlyReportModal';
 import WeeklyReportModal from '../components/WeeklyReportModal';
 import ClassSwitcher from '../components/ClassSwitcher';
+import MobileNav from '../components/MobileNav';
+import NavIcon from '../components/NavIcon';
+import { useBrand } from '../useBrand';
 import TransferDialog from '../components/TransferDialog';
 import AssignmentManager from '../components/AssignmentManager';
 import ChangeSchoolDialog from '../components/ChangeSchoolDialog';
@@ -386,6 +389,7 @@ function MobileDrawerNav({
 export default function AppDashboard() {
   const { user, userProfile, logOut, refreshProfile } = useAuth();
   const navigate = useNavigate();
+  useBrand('shule');
   const { toast, ToastEl } = useToast();
   const [panel, setPanel] = useState<Panel>('overview');
   const [showContact, setShowContact] = useState(false);
@@ -965,9 +969,33 @@ export default function AppDashboard() {
 
   return (
     <div className="app-shell">
-      {/* DESKTOP SIDEBAR */}
+      {/* PHONE NAV (top bar + bottom tabs + More sheet) — hidden by CSS above 768px */}
+      <MobileNav
+        items={navItems.filter(n => !n.adminOnly || isAdmin).map(n => ({ id: n.id, label: n.id === 'register' ? 'Register' : n.label }))}
+        active={panel}
+        onSelect={id => setPanel(id as Panel)}
+        schoolName={userProfile.schoolName}
+        activeClass={activeClassCode}
+        tokens={tokens}
+        onTopUp={() => setShowTopUp(true)}
+        userName={userProfile.displayName}
+        userEmail={userProfile.email}
+        roleLabel={isAdmin ? 'School Admin' : 'Teacher'}
+        onSignOut={async () => { await logOut(); navigate('/'); }}
+        classSwitcher={
+          <ClassSwitcher
+            activeClass={activeClassCode}
+            classes={isAdmin ? (classStructure?.classes || []) : myAssignedClasses}
+            onSwitch={switchActiveClass}
+            isAdmin={isAdmin}
+            allSchoolLabel={isAdmin ? 'All School' : undefined}
+          />
+        }
+      />
+
+      {/* DESKTOP / TABLET SIDEBAR */}
       <aside className="sidebar">
-        <div className="sidebar-logo">my<span>register</span></div>
+        <div className="sidebar-logo"><img className="sidebar-mark" src="/icons/sy/icon-72.png" alt="" /><span>shule<span>yangu</span></span></div>
         <div className="sidebar-school">
           <span>{userProfile.role === 'schoolAdmin' ? '🏫 School Admin' : '👩‍🏫 Teacher'}</span>
           <strong>{userProfile.schoolName}</strong>
@@ -984,8 +1012,9 @@ export default function AppDashboard() {
         <nav className="sidebar-nav">
           <div className="sidebar-section-label">Navigation</div>
           {navItems.filter(n => !n.adminOnly || isAdmin).map(n => (
-            <button key={n.id} className={`nav-item${panel === n.id ? ' active' : ''}`} onClick={() => setPanel(n.id)}>
-              <span className="nav-item-icon">{n.icon}</span>{n.label}
+            <button key={n.id} className={`nav-item${panel === n.id ? ' active' : ''}`} onClick={() => setPanel(n.id)}
+              aria-current={panel === n.id ? 'page' : undefined}>
+              <NavIcon id={n.id} /><span className="nav-label">{n.label}</span>
             </button>
           ))}
         </nav>
