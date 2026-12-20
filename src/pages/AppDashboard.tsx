@@ -14,7 +14,7 @@ import {
   ClassStructure, ImportSummary,
   RegisterDay,
   normaliseAdmissionNo, isValidAdmissionNo, generateAdmissionNo,
-  containsLink, stripLinks,
+  containsLink, stripLinks, stripLinksLive,
 } from '../types';
 import { getClassStructure } from '../services/academicYearService';
 import { normalisePhone } from '../utils/phoneValidation';
@@ -1494,7 +1494,7 @@ export default function AppDashboard() {
                           body={msgBody}
                           onBodyChange={(v) => {
                             if (containsLink(v)) setMsgLinkWarning(true);
-                            setMsgBody(stripLinks(v));
+                            setMsgBody(stripLinksLive(v));
                           }}
                           school={schoolInfo} recipientCount={messageRecipients.length}
                           tokens={tokens} sending={sendingMsg} onSend={sendBroadcastMessage}

@@ -306,13 +306,23 @@ export function sanitiseSmsText(raw: string): string {
 const LINK_PATTERN = /((https?:\/\/|www\.)\S+)|(\b[a-z0-9-]+\.(com|co\.ke|ke|org|net|info|xyz|link|io|me|ly|app|shop)\b\S*)/gi;
 
 export function containsLink(text: string): boolean {
-  return LINK_PATTERN.test(text);
+  // Use a fresh, non-global regex: .test() on a shared /g regex keeps lastIndex between calls,
+  // which makes the result alternate true/false while typing.
+  return new RegExp(LINK_PATTERN.source, 'i').test(text);
 }
 
 /** Removes any link-like substrings from a message body. Used both live in the compose box
  * and as a final belt-and-braces pass before a message is ever queued for sending. */
 export function stripLinks(text: string): string {
   return text.replace(LINK_PATTERN, '[link removed]').replace(/ {2,}/g, ' ').trim();
+}
+
+/** Live-typing variant of stripLinks: removes links ONLY. It must not trim or collapse
+ * whitespace, otherwise the controlled textarea eats the space as soon as it is typed
+ * (trailing space trimmed on every keystroke). Final cleanup is still done by stripLinks()
+ * at send time. */
+export function stripLinksLive(text: string): string {
+  return text.replace(LINK_PATTERN, '[link removed]');
 }
 
 /**
