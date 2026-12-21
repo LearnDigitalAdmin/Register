@@ -1,0 +1,312 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { previewTable } from '../shared/feeMath';
+import {
+  Bank, FeeItem, FeePayment, FeeSettings, FeeStructure, StudentAccount, getFeeSettings, listAccounts, listFeeBanks, listPayments, listStructures,
+  publishFees, saveFeeSettings, saveFeeStructure, saveSettlementAccount, saveStudentFeeOverride,
+} from '../services/feesService';
+
+const kes = (minor: number) => `KES ${(minor / 100).toLocaleString('en-KE', { minimumFractionDigits: minor % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
+const toMinor = (v: string) => Math.round(Number(v.replace(/,/g, '')) * 100);
+const errMsg = (e: unknown) => (e as { message?: string })?.message?.replace(/^.*?:\s*/, '') || 'Something went wrong. Please try again.';
+type Tab = 'setup' | 'structure' | 'accounts' | 'payments';
+type Preset = 'parent' | 'split' | 'school' | null;
+
+export default function FeesPanel({ schoolId, classes, yearLabel, toast }: { schoolId: string; classes: string[]; yearLabel: string; toast: (m: string) => void }) {
+  const [tab, setTab] = useState<Tab>('setup');
+  const [settings, setSettings] = useState<FeeSettings>({});
+  const [structures, setStructures] = useState<FeeStructure[]>([]);
+  const [accounts, setAccounts] = useState<StudentAccount[]>([]);
+  const [payments, setPayments] = useState<FeePayment[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const reload = useCallback(async () => {
+    try {
+      const [s, st, ac, pm] = await Promise.all([getFeeSettings(schoolId), listStructures(schoolId), listAccounts(schoolId), listPayments(schoolId)]);
+      setSettings(s); setStructures(st); setAccounts(ac); setPayments(pm);
+    } catch (e) { console.error(e); toast('Could not load fees. Please refresh.'); }
+    setLoading(false);
+  }, [schoolId, toast]);
+  useEffect(() => { void reload(); }, [reload]);
+
+  const ready = settings.parentSharePct !== undefined && settings.settlementView?.status === 'verified' && !((settings.settlementView.holdUntil ?? 0) > Date.now());
+
+  if (loading) return <div className="spinner" style={{ margin: '40px auto' }} />;
+  return (
+    <div>
+      <div className="notice" style={{ marginBottom: 12, borderLeft: `3px solid ${ready ? 'var(--mint)' : 'var(--gold)'}` }}>
+        {ready ? <>Fee collection is <b>ON</b>. Parents pay with the school code <b>SY-{settings.payCode}</b>.</>
+          : <>Fee collection is <b>OFF</b>. Finish Setup: {settings.parentSharePct === undefined ? 'choose who pays the transaction cost; ' : ''}{!settings.settlementView ? 'add the school payout account; ' : settings.settlementView.status !== 'verified' ? 'wait for Desk to verify the payout account; ' : 'the 24-hour security hold is still running; '}then publish fees.</>}
+      </div>
+      <div style={{ display: 'flex', gap: 6, overflowX: 'auto', marginBottom: 12 }}>
+        {(['setup', 'structure', 'accounts', 'payments'] as Tab[]).map(t => (
+          <button key={t} className="tab-btn" style={tab === t ? { background: 'var(--ink)', color: '#fff' } : undefined} onClick={() => setTab(t)}>
+            {{ setup: 'Setup', structure: 'Fee structure', accounts: 'Accounts', payments: 'Payments' }[t]}
+          </button>
+        ))}
+      </div>
+      {tab === 'setup' && <SetupTab settings={settings} onSaved={reload} toast={toast} />}
+      {tab === 'structure' && <StructureTab classes={classes} yearLabel={yearLabel} structures={structures} onChanged={reload} toast={toast} />}
+      {tab === 'accounts' && <AccountsTab accounts={accounts} structures={structures} yearLabel={yearLabel} onChanged={reload} toast={toast} />}
+      {tab === 'payments' && <PaymentsTab payments={payments} accounts={accounts} />}
+    </div>
+  );
+}
+
+// ───────────────────────────────────────────────────────────────────────── Setup
+function SetupTab({ settings, onSaved, toast }: { settings: FeeSettings; onSaved: () => Promise<void>; toast: (m: string) => void }) {
+  const existing = settings.parentSharePct;
+  const [preset, setPreset] = useState<Preset>(existing === undefined ? null : existing === 100 ? 'parent' : existing === 0 ? 'school' : 'split');
+  const [pct, setPct] = useState<string>(existing !== undefined && existing > 0 && existing < 100 ? String(existing) : '');
+  const [sample, setSample] = useState('10000');
+  const [busy, setBusy] = useState(false);
+  const share = preset === 'parent' ? 100 : preset === 'school' ? 0 : preset === 'split' && /^\d{1,2}$/.test(pct) && +pct >= 1 && +pct <= 99 ? +pct : null;
+  const rows = useMemo(() => {
+    const f = toMinor(sample);
+    if (!Number.isFinite(f) || f < 100 || f > 1_000_000_000) return [];
+    try { return previewTable(f, preset === 'split' ? share : null); } catch { return []; }
+  }, [sample, share, preset]);
+
+  async function save() {
+    if (share === null) return toast('Choose who pays, and enter the split percentage.');
+    setBusy(true);
+    try { await saveFeeSettings({ parentSharePct: share }); toast('Saved.'); await onSaved(); } catch (e) { toast(errMsg(e)); }
+    setBusy(false);
+  }
+  return (
+    <>
+      <div className="card" style={{ marginBottom: 12 }}>
+        <div className="card-header"><div className="card-title">Who pays the transaction cost?</div></div>
+        <div className="card-body">
+          <p style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 10 }}>Paystack takes 1.5% of everything the parent pays, and Samuhia charges 0.25% (max KES 200). You decide who carries that cost. Pick one:</p>
+          {([['parent', 'Parent pays all', 'The school receives the full fee.'], ['split', 'Split (recommended)', 'You choose what share the parent pays.'], ['school', 'School pays all', 'Parents pay exactly the fee; the cost comes out of what the school receives.']] as const).map(([id, t, d]) => (
+            <label key={id} style={{ display: 'flex', gap: 10, padding: '10px 12px', border: `1px solid ${preset === id ? 'var(--mint)' : 'var(--border)'}`, borderRadius: 10, marginBottom: 8, cursor: 'pointer' }}>
+              <input type="radio" name="costshare" checked={preset === id} onChange={() => setPreset(id)} style={{ marginTop: 3 }} />
+              <span><b style={{ fontSize: 13 }}>{t}</b><br /><span style={{ fontSize: 11.5, color: 'var(--text-2)' }}>{d}</span></span>
+            </label>
+          ))}
+          {preset === 'split' && (
+            <div className="form-group">
+              <label className="form-label">Parent pays this % of the cost (1-99)</label>
+              <input className="form-input" inputMode="numeric" value={pct} onChange={e => setPct(e.target.value.replace(/\D/g, '').slice(0, 2))} placeholder="e.g. 50" />
+              <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>{[25, 50, 75].map(n => <button key={n} type="button" className="chip" onClick={() => setPct(String(n))}>{n}%</button>)}</div>
+            </div>
+          )}
+          <div className="form-group">
+            <label className="form-label">Try a sample fee (KES)</label>
+            <input className="form-input" inputMode="decimal" value={sample} onChange={e => setSample(e.target.value.replace(/[^\d.,]/g, ''))} />
+          </div>
+          {rows.length > 0 && (
+            <div className="table-wrap" style={{ marginBottom: 12 }}>
+              <table style={{ minWidth: 0 }}>
+                <thead><tr><th>Option</th><th>Parent pays</th><th>School receives</th></tr></thead>
+                <tbody>{rows.map(r => (
+                  <tr key={r.label} style={r.quote.parentSharePct === share ? { background: 'rgba(0,200,150,.08)' } : undefined}>
+                    <td>{r.label}</td><td>{kes(r.quote.chargeMinor)}</td><td><b>{kes(r.quote.schoolNetMinor)}</b></td>
+                  </tr>))}</tbody>
+              </table>
+            </div>
+          )}
+          <button className="btn-primary" disabled={busy || share === null} onClick={save} style={{ width: '100%' }}>{busy ? 'Saving…' : 'Save choice'}</button>
+          <p style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 8 }}>Changing this only affects future payments.</p>
+        </div>
+      </div>
+      <SettlementCard settings={settings} onSaved={onSaved} toast={toast} />
+    </>
+  );
+}
+
+function SettlementCard({ settings, onSaved, toast }: { settings: FeeSettings; onSaved: () => Promise<void>; toast: (m: string) => void }) {
+  const v = settings.settlementView;
+  const [banks, setBanks] = useState<Bank[] | null>(null);
+  const [open, setOpen] = useState(!v);
+  const [bank, setBank] = useState(''); const [num, setNum] = useState(''); const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (open && !banks) listFeeBanks({}).then(r => setBanks(r.banks)).catch(e => toast(errMsg(e))); }, [open, banks, toast]);
+  async function save() {
+    setBusy(true);
+    try { await saveSettlementAccount({ bankCode: bank, accountNumber: num, accountName: name }); toast('Saved. Desk will verify the account.'); setNum(''); setOpen(false); await onSaved(); } catch (e) { toast(errMsg(e)); }
+    setBusy(false);
+  }
+  const hold = v?.holdUntil && v.holdUntil > Date.now() ? Math.ceil((v.holdUntil - Date.now()) / 3_600_000) : 0;
+  return (
+    <div className="card">
+      <div className="card-header"><div className="card-title">School payout account</div>
+        {v && <span className={`tag ${v.status === 'verified' ? 'tag-mint' : v.status === 'rejected' ? 'tag-red' : 'tag-gold'}`}>{v.status === 'verified' ? 'Verified' : v.status === 'rejected' ? 'Rejected' : 'Awaiting Desk'}</span>}
+      </div>
+      <div className="card-body">
+        {v && !open && (<>
+          <p style={{ fontSize: 13 }}><b>{v.accountName}</b><br />Account ending {v.accountLast4}</p>
+          {hold > 0 && <p style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 6 }}>Security hold: fees can be collected in about {hold} hour{hold === 1 ? '' : 's'} once verified.</p>}
+          <button className="btn-secondary" style={{ marginTop: 10 }} onClick={() => setOpen(true)}>Change account</button>
+        </>)}
+        {open && (<>
+          <p style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 10 }}>Fees are paid straight into this account. Use the school's own bank account or M-PESA Paybill/Till. Any change pauses collection until Desk re-verifies it, and an SMS alert is sent to the school phone.</p>
+          <div className="form-group"><label className="form-label">Bank or M-PESA</label>
+            <select className="form-select" value={bank} onChange={e => setBank(e.target.value)}>
+              <option value="">{banks ? 'Choose…' : 'Loading…'}</option>{banks?.map(b => <option key={b.code} value={b.code}>{b.name}</option>)}
+            </select></div>
+          <div className="form-group"><label className="form-label">Account / Paybill / Till number</label><input className="form-input" inputMode="numeric" value={num} onChange={e => setNum(e.target.value.replace(/\D/g, '').slice(0, 20))} /></div>
+          <div className="form-group"><label className="form-label">Account name (as registered)</label><input className="form-input" value={name} maxLength={80} onChange={e => setName(e.target.value)} placeholder="e.g. Greenfield Primary School" /></div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            {v && <button className="btn-secondary" style={{ flex: 1 }} onClick={() => setOpen(false)}>Cancel</button>}
+            <button className="btn-primary" style={{ flex: 2 }} disabled={busy || !bank || num.length < 4 || name.trim().length < 3} onClick={save}>{busy ? 'Saving…' : 'Save account'}</button>
+          </div>
+        </>)}
+      </div>
+    </div>
+  );
+}
+
+// ───────────────────────────────────────────────────────────────────────── Structure
+function StructureTab({ classes, yearLabel, structures, onChanged, toast }: { classes: string[]; yearLabel: string; structures: FeeStructure[]; onChanged: () => Promise<void>; toast: (m: string) => void }) {
+  const [term, setTerm] = useState('T1'); const [cls, setCls] = useState(classes[0] ?? '');
+  const termKey = `${yearLabel}_${term}`;
+  const existing = structures.find(s => s.termKey === termKey && s.classCode === cls);
+  const [rows, setRows] = useState<{ id?: string; name: string; amount: string }[]>([{ name: '', amount: '' }]);
+  const [due, setDue] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    setRows(existing ? existing.items.map(i => ({ id: i.id, name: i.name, amount: String(i.amountMinor / 100) })) : [{ name: 'Tuition', amount: '' }]);
+    setDue(existing ? new Date(existing.dueAt + 3 * 3_600_000).toISOString().slice(0, 10) : '');
+  }, [existing, termKey, cls]);
+  const items = (): FeeItem[] => rows.filter(r => r.name.trim() || r.amount).map((r, i) => ({ id: r.id ?? `i${i + 1}`, name: r.name.trim(), amountMinor: toMinor(r.amount || '0') }));
+  async function save(thenPublish: boolean) {
+    setBusy(true);
+    try {
+      await saveFeeStructure({ termKey, classCode: cls, items: items(), dueDate: due });
+      if (thenPublish) { const r = await publishFees({ termKey, classCode: cls }); toast(`Published to ${r.students} student${r.students === 1 ? '' : 's'}.`); } else toast('Saved. Publish to apply it to students.');
+      await onChanged();
+    } catch (e) { toast(errMsg(e)); }
+    setBusy(false);
+  }
+  async function publishAll() {
+    setBusy(true);
+    try { const r = await publishFees({ termKey }); toast(`Published ${r.classes} class${r.classes === 1 ? '' : 'es'} to ${r.students} students.`); await onChanged(); } catch (e) { toast(errMsg(e)); }
+    setBusy(false);
+  }
+  const total = items().reduce((n, i) => n + (Number.isFinite(i.amountMinor) ? i.amountMinor : 0), 0);
+  return (
+    <div className="card">
+      <div className="card-header"><div className="card-title">Fees for {yearLabel}</div>{existing?.publishedAt && <span className="tag tag-mint">Published</span>}</div>
+      <div className="card-body">
+        <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+          <select className="form-select" value={term} onChange={e => setTerm(e.target.value)} style={{ flex: 1 }}>{['T1', 'T2', 'T3'].map(t => <option key={t} value={t}>Term {t.slice(1)}</option>)}</select>
+          <select className="form-select" value={cls} onChange={e => setCls(e.target.value)} style={{ flex: 2 }}>{classes.map(c => <option key={c}>{c}</option>)}</select>
+        </div>
+        {rows.map((r, i) => (
+          <div key={i} style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
+            <input className="form-input" style={{ flex: 2 }} placeholder="Item (e.g. Tuition)" maxLength={60} value={r.name} onChange={e => setRows(rs => rs.map((x, j) => j === i ? { ...x, name: e.target.value } : x))} />
+            <input className="form-input" style={{ flex: 1, minWidth: 0 }} inputMode="decimal" placeholder="KES" value={r.amount} onChange={e => setRows(rs => rs.map((x, j) => j === i ? { ...x, amount: e.target.value.replace(/[^\d.]/g, '') } : x))} />
+            <button className="btn-secondary btn-xs" aria-label="Remove item" onClick={() => setRows(rs => rs.length > 1 ? rs.filter((_, j) => j !== i) : rs)}>✕</button>
+          </div>
+        ))}
+        <button className="chip" onClick={() => setRows(rs => rs.length < 30 ? [...rs, { name: '', amount: '' }] : rs)}>+ Add item</button>
+        <div className="form-group" style={{ marginTop: 14 }}><label className="form-label">Due date</label><input className="form-input" type="date" value={due} onChange={e => setDue(e.target.value)} /></div>
+        <p style={{ fontSize: 13, margin: '4px 0 12px' }}>Total per student: <b>{kes(total)}</b></p>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button className="btn-secondary" style={{ flex: 1 }} disabled={busy || !cls || !due} onClick={() => save(false)}>Save</button>
+          <button className="btn-primary" style={{ flex: 2 }} disabled={busy || !cls || !due} onClick={() => save(true)}>{busy ? 'Working…' : 'Save and publish'}</button>
+        </div>
+        <button className="chip" style={{ marginTop: 10 }} disabled={busy} onClick={publishAll}>Publish every saved class for Term {term.slice(1)}</button>
+        <p style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 8 }}>Publishing is safe to repeat: it never removes money a parent has already paid. Students who join later get their fees the next time you publish.</p>
+      </div>
+    </div>
+  );
+}
+
+// ───────────────────────────────────────────────────────────────────────── Accounts
+function AccountsTab({ accounts, structures, yearLabel, onChanged, toast }: { accounts: StudentAccount[]; structures: FeeStructure[]; yearLabel: string; onChanged: () => Promise<void>; toast: (m: string) => void }) {
+  const [q, setQ] = useState(''); const [open, setOpen] = useState<StudentAccount | null>(null);
+  const list = useMemo(() => {
+    const t = q.trim().toLowerCase();
+    return accounts.filter(a => !t || a.studentName.toLowerCase().includes(t) || a.admissionNo.toLowerCase().includes(t) || a.classCode.toLowerCase().includes(t)).sort((a, b) => b.owedMinor - a.owedMinor).slice(0, 300);
+  }, [accounts, q]);
+  const totalOwed = accounts.reduce((n, a) => n + a.owedMinor, 0), totalPaid = accounts.reduce((n, a) => n + (a.paidMinor ?? 0), 0);
+  useEffect(() => { if (open) setOpen(accounts.find(a => a.id === open.id) ?? null); }, [accounts]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <>
+      <div className="stats-grid"><div className="stat-card"><div className="stat-label">Collected</div><div className="stat-value" style={{ fontSize: 18 }}>{kes(totalPaid)}</div></div><div className="stat-card"><div className="stat-label">Still owed</div><div className="stat-value" style={{ fontSize: 18, color: 'var(--red)' }}>{kes(totalOwed)}</div></div></div>
+      <input className="form-input" placeholder="Search name, admission no. or class" value={q} onChange={e => setQ(e.target.value)} style={{ marginBottom: 10 }} />
+      <div className="card">
+        {list.length === 0 && <div className="card-body" style={{ fontSize: 13, color: 'var(--text-2)' }}>No fee accounts yet. Save and publish a fee structure first.</div>}
+        {list.map(a => (
+          <div key={a.id} className="row-item" onClick={() => setOpen(a)} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, padding: '10px 12px', borderBottom: '1px solid var(--border)', cursor: 'pointer' }}>
+            <div style={{ minWidth: 0 }}><b style={{ fontSize: 13 }}>{a.studentName}</b><div style={{ fontSize: 11, color: 'var(--text-3)' }}>{a.admissionNo} · {a.classCode}</div></div>
+            <span className={`tag ${a.owedMinor > 0 ? 'tag-gold' : 'tag-mint'}`} style={{ whiteSpace: 'nowrap', alignSelf: 'center' }}>{a.owedMinor > 0 ? kes(a.owedMinor) : 'Paid up'}</span>
+          </div>
+        ))}
+      </div>
+      {open && <AccountModal account={open} structures={structures} yearLabel={yearLabel} onClose={() => setOpen(null)} onChanged={onChanged} toast={toast} />}
+    </>
+  );
+}
+
+function AccountModal({ account, structures, yearLabel, onClose, onChanged, toast }: { account: StudentAccount; structures: FeeStructure[]; yearLabel: string; onClose: () => void; onChanged: () => Promise<void>; toast: (m: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [term, setTerm] = useState('T1');
+  const [edit, setEdit] = useState<{ itemId: string; amount: string } | null>(null);
+  const [custom, setCustom] = useState({ name: '', amount: '', due: '' });
+  const termKey = `${yearLabel}_${term}`;
+  const structure = structures.find(s => s.termKey === termKey && s.classCode === account.classCode);
+  const run = async (fn: () => Promise<unknown>, ok: string) => { setBusy(true); try { await fn(); toast(ok); await onChanged(); } catch (e) { toast(errMsg(e)); } setBusy(false); };
+  const charges = Object.entries(account.charges ?? {}).sort((a, b) => a[1].dueAt - b[1].dueAt);
+  return (
+    <div className="modal-overlay open" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="modal" style={{ maxHeight: '90vh', overflowY: 'auto' }}>
+        <div className="modal-header"><div className="modal-title">{account.studentName}</div><button className="modal-close" onClick={onClose} aria-label="Close">✕</button></div>
+        <p style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 10 }}>{account.admissionNo} · {account.classCode} · Owed <b>{kes(account.owedMinor)}</b>{account.creditMinor > 0 && <> · Credit <b>{kes(account.creditMinor)}</b></>}</p>
+        {charges.length === 0 && <p style={{ fontSize: 13 }}>No charges yet.</p>}
+        {charges.map(([id, c]) => (
+          <div key={id} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '8px 0', borderBottom: '1px solid var(--border)', fontSize: 12.5 }}>
+            <span style={{ minWidth: 0 }}>{c.name}<br /><span style={{ color: 'var(--text-3)', fontSize: 11 }}>{c.termKey.split('_')[1]} · due {new Date(c.dueAt).toLocaleDateString('en-KE')}{c.source === 'student' ? ' · adjusted' : ''}</span></span>
+            <span style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{kes(c.amountMinor)}<br /><span style={{ fontSize: 11, color: c.balanceMinor > 0 ? 'var(--red)' : 'var(--mint-d)' }}>{c.balanceMinor > 0 ? `owes ${kes(c.balanceMinor)}` : 'paid'}</span></span>
+          </div>
+        ))}
+        <div className="form-group" style={{ marginTop: 16 }}>
+          <label className="form-label">Adjust a class fee for this student</label>
+          <select className="form-select" value={term} onChange={e => setTerm(e.target.value)} style={{ marginBottom: 8 }}>{['T1', 'T2', 'T3'].map(t => <option key={t} value={t}>Term {t.slice(1)}</option>)}</select>
+          {!structure && <p style={{ fontSize: 12, color: 'var(--text-3)' }}>No saved fee structure for this class and term.</p>}
+          {structure?.items.map(it => (
+            <div key={it.id} style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6, fontSize: 12.5 }}>
+              <span style={{ flex: 1 }}>{it.name} ({kes(it.amountMinor)})</span>
+              {edit?.itemId === it.id
+                ? <><input className="form-input" style={{ width: 90 }} inputMode="decimal" placeholder="KES" value={edit.amount} onChange={e => setEdit({ itemId: it.id, amount: e.target.value.replace(/[^\d.]/g, '') })} />
+                  <button className="btn-primary btn-xs" disabled={busy || edit.amount === ''} onClick={() => run(() => saveStudentFeeOverride({ action: 'adjust', termKey, studentId: account.studentId, itemId: it.id, amountMinor: toMinor(edit.amount) }), 'Updated.').then(() => setEdit(null))}>Set</button></>
+                : <><button className="btn-secondary btn-xs" onClick={() => setEdit({ itemId: it.id, amount: '' })}>Change</button>
+                  <button className="btn-secondary btn-xs" disabled={busy} onClick={() => run(() => saveStudentFeeOverride({ action: 'adjust', termKey, studentId: account.studentId, itemId: it.id, amountMinor: 0 }), 'Waived.')}>Waive</button>
+                  <button className="btn-secondary btn-xs" disabled={busy} onClick={() => run(() => saveStudentFeeOverride({ action: 'clear', termKey, studentId: account.studentId, itemId: it.id }), 'Back to class fee.')}>Reset</button></>}
+            </div>
+          ))}
+        </div>
+        <div className="form-group">
+          <label className="form-label">Add an extra charge (Term {term.slice(1)})</label>
+          <input className="form-input" placeholder="What for (e.g. Trip)" maxLength={60} value={custom.name} onChange={e => setCustom({ ...custom, name: e.target.value })} style={{ marginBottom: 6 }} />
+          <div style={{ display: 'flex', gap: 6 }}>
+            <input className="form-input" style={{ flex: 1, minWidth: 0 }} inputMode="decimal" placeholder="KES" value={custom.amount} onChange={e => setCustom({ ...custom, amount: e.target.value.replace(/[^\d.]/g, '') })} />
+            <input className="form-input" style={{ flex: 1, minWidth: 0 }} type="date" value={custom.due} onChange={e => setCustom({ ...custom, due: e.target.value })} />
+          </div>
+          <button className="btn-primary" style={{ marginTop: 8, width: '100%' }} disabled={busy || custom.name.trim().length < 2 || !custom.amount || !custom.due}
+            onClick={() => run(() => saveStudentFeeOverride({ action: 'custom_add', termKey, studentId: account.studentId, name: custom.name.trim(), amountMinor: toMinor(custom.amount), dueDate: custom.due }), 'Charge added.').then(() => setCustom({ name: '', amount: '', due: '' }))}>Add charge</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ───────────────────────────────────────────────────────────────────────── Payments
+function PaymentsTab({ payments, accounts }: { payments: FeePayment[]; accounts: StudentAccount[] }) {
+  const byStudent = useMemo(() => new Map(accounts.map(a => [a.studentId, a])), [accounts]);
+  const tag = (s: string) => (s === 'success' ? 'tag-mint' : s === 'pending' || s === 'initiating' ? 'tag-gold' : 'tag-red');
+  return (
+    <div className="card">
+      {payments.length === 0 && <div className="card-body" style={{ fontSize: 13, color: 'var(--text-2)' }}>No payments yet.</div>}
+      {payments.map(p => (
+        <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, padding: '10px 12px', borderBottom: '1px solid var(--border)' }}>
+          <div style={{ minWidth: 0 }}><b style={{ fontSize: 13 }}>{byStudent.get(p.studentId)?.studentName ?? 'Student'}</b>
+            <div style={{ fontSize: 11, color: 'var(--text-3)' }}>{new Date(p.createdAt).toLocaleString('en-KE', { dateStyle: 'medium', timeStyle: 'short' })}{p.receiptNo ? ` · ${p.receiptNo}` : ''}</div></div>
+          <div style={{ textAlign: 'right' }}><b style={{ fontSize: 13 }}>{kes(p.feeMinor)}</b><br /><span className={`tag ${tag(p.status)}`}>{p.status === 'success' ? 'Paid' : p.status === 'rejected_amount' ? 'Needs review' : p.status}</span></div>
+        </div>
+      ))}
+    </div>
+  );
+}

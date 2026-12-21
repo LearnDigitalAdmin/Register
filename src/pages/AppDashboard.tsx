@@ -50,6 +50,7 @@ import ScheduledMessagesPanel from '../components/ScheduledMessagesPanel';
 import HolidaySettingsPanel from '../components/HolidaySettingsPanel';
 import SupportAgentsPanel from '../components/SupportAgentsPanel';
 import DeskRequestsPanel from '../components/DeskRequestsPanel';
+import FeesPanel from '../components/FeesPanel';
 import TeacherTokenAllocationModal from '../components/TeacherTokenAllocationModal';
 
 
@@ -58,7 +59,7 @@ const STATUS_LABEL: Record<AttendanceStatus, string> = { present: 'P', absent: '
 
 function todayStr() { return new Date().toISOString().slice(0, 10); }
 
-type Panel = 'overview' | 'register' | 'students' | 'messages' | 'logs' | 'reports' | 'settings' | 'academicYears' | 'scheduling' | 'deskRequests';
+type Panel = 'overview' | 'register' | 'students' | 'messages' | 'logs' | 'reports' | 'settings' | 'academicYears' | 'scheduling' | 'deskRequests' | 'fees';
 
 // ─── Compose box with live full-message preview ───────────────────────────────
 function SmsComposeBox({
@@ -268,6 +269,7 @@ function MobileDrawerNav({
     { id: 'logs',      icon: '🗂️', label: 'Msg Logs' },
     { id: 'reports',   icon: '📊', label: 'Reports' },
     { id: 'academicYears', icon: '🎓', label: 'Academic Years', adminOnly: true },
+    { id: 'fees', icon: '💳', label: 'School Fees', adminOnly: true },
     { id: 'deskRequests', icon: '🛟', label: 'Desk requests', adminOnly: true },
     { id: 'settings',  icon: '⚙️', label: 'Settings', adminOnly: true },
   ];
@@ -277,12 +279,12 @@ function MobileDrawerNav({
   const PANEL_LABEL: Record<Panel, string> = {
     overview: 'Overview', register: "Today's Register", students: 'Students',
     messages: 'Send SMS', logs: 'Message Logs', reports: 'Reports', settings: 'Settings',
-    academicYears: 'Academic Years', scheduling: 'Scheduling', deskRequests: 'Desk requests',
+    academicYears: 'Academic Years', scheduling: 'Scheduling', deskRequests: 'Desk requests', fees: 'School Fees',
   };
   const PANEL_ICON: Record<Panel, string> = {
     overview: '🏠', register: '📋', students: '👥',
     messages: '💬', logs: '🗂️', reports: '📊', settings: '⚙️',
-    academicYears: '📅', scheduling: '⏰', deskRequests: '🛟',
+    academicYears: '📅', scheduling: '⏰', deskRequests: '🛟', fees: '💳',
   };
 
   function navigate(id: Panel) { setPanel(id); setOpen(false); }
@@ -900,6 +902,7 @@ export default function AppDashboard() {
     { id: 'logs',      icon: '🗂️', label: 'Message Logs' },
     { id: 'reports',   icon: '📊', label: 'Reports' },
     { id: 'academicYears', icon: '🎓', label: 'Academic Years', adminOnly: true },
+    { id: 'fees', icon: '💳', label: 'School Fees', adminOnly: true },
     { id: 'deskRequests', icon: '🛟', label: 'Desk requests', adminOnly: true },
     { id: 'settings',  icon: '⚙️', label: 'Settings', adminOnly: true },
   ];
@@ -1813,6 +1816,16 @@ export default function AppDashboard() {
                 toast={toast}
                 onTokensChanged={refreshProfile}
               />
+            </div>
+          </>
+        )}
+
+        {/* ── SCHOOL FEES ───────────────────────────────────────────────── */}
+        {panel === 'fees' && isAdmin && (
+          <>
+            <div className="page-header"><div><div className="page-title">School Fees</div><div className="page-sub">Fee structure, balances and payments</div></div></div>
+            <div className="page-body">
+              <FeesPanel schoolId={schoolId} classes={classStructure?.classes ?? []} yearLabel={activeAcademicYearId.split('_').pop() || String(new Date().getFullYear())} toast={toast} />
             </div>
           </>
         )}

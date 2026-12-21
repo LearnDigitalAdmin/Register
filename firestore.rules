@@ -234,5 +234,34 @@ service cloud.firestore {
         (isSchoolAdminOf(resource.data.schoolId) || request.auth.uid == resource.data.teacherUid);
       allow create, update, delete: if false;
     }
+    // ── Shule Yangu school fees ──────────────────────────────
+    // Money data. Every write comes from a Cloud Function (feeCallables.ts) or from PAY when a payment settles, both via the admin SDK
+    // which bypasses these rules, so clients are READ-ONLY here and only the school's own admin may read. schoolSettlement, schoolCodes,
+    // fee_flags, fee_confirm_attempts, feeNotifications and platform_config have no rule at all: clients can never touch them.
+    match /schoolFeeSettings/{schoolId} {
+      allow read: if isSchoolAdminOf(schoolId);
+      allow write: if false;
+    }
+    match /feeStructures/{id} {
+      allow read: if resource != null && isSchoolAdminOf(resource.data.schoolId);
+      allow write: if false;
+    }
+    match /feeOverrides/{id} {
+      allow read: if resource != null && isSchoolAdminOf(resource.data.schoolId);
+      allow write: if false;
+    }
+    match /studentAccounts/{id} {
+      allow read: if resource != null && isSchoolAdminOf(resource.data.schoolId);
+      allow write: if false;
+    }
+    match /feePayments/{id} {
+      allow read: if resource != null && isSchoolAdminOf(resource.data.schoolId);
+      allow write: if false;
+    }
+    match /feeReceipts/{id} {
+      allow read: if resource != null && isSchoolAdminOf(resource.data.schoolId);
+      allow write: if false;
+    }
+
   }
 }

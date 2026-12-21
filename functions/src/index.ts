@@ -11,6 +11,7 @@ export { scheduledMessagesPoller } from "./scheduledMessagesPoller";
 export { createScheduledMessage, editScheduledMessage, stopScheduledMessage, rescheduleCompletedMessage, deleteScheduledMessage, resetSchedulesForNewAcademicYear } from "./scheduleManagement";
 export { allocateTokensToTeachers } from "./tokenAllocation";
 export { recheckInsufficientSchedulesOnTopUp } from "./insufficientTokensRecheck";
+export { saveFeeSettings, listFeeBanks, saveSettlementAccount, reviewSettlement, saveFeeStructure, publishFees, saveStudentFeeOverride } from "./fees/feeCallables";
 
 if (!admin.apps.length) {
   admin.initializeApp();
