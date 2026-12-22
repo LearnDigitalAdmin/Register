@@ -155,7 +155,7 @@ export const reviewSettlement = onCall(OPTS, async (request: Req) => {
 });
 
 // ───────────────────────────────────────────────────────────────────────────────────────── fee structures
-export const saveFeeStructure = onCall(OPTS, async (request: Req) => {
+export const saveFeeStructure = onCall({ ...OPTS, memory: "512MiB", timeoutSeconds: 120 }, async (request: Req) => {
   const caller = await requireSchoolAdmin(request.auth);
   const termKey = termKeyOf(request.data?.termKey);
   const classCode = await requireClass(caller.schoolId, request.data?.classCode);
@@ -163,16 +163,20 @@ export const saveFeeStructure = onCall(OPTS, async (request: Req) => {
   try { items = validateItems(request.data?.items); dueAt = dueAtFromIso(request.data?.dueDate); } catch (e) { return bad((e as Error).message); }
   const id = `${caller.schoolId}_${termKey}_${classKey(classCode)}`;
   const now = Date.now();
-  await db.collection(C.structures).doc(id).set({ schoolId: caller.schoolId, termKey, classCode, items, dueAt, updatedAt: now, updatedBy: caller.uid, publishedAt: null });
+  const sref = db.collection(C.structures).doc(id);
+  const wasPublished = !!((await sref.get()).data() as { publishedAt?: number | null } | undefined)?.publishedAt;
+  await sref.set({ schoolId: caller.schoolId, termKey, classCode, items, dueAt, updatedAt: now, updatedBy: caller.uid, publishedAt: wasPublished ? now : null });
+  // A structure that is already live stays live: edits reach every student in the class straight away (paid money is never touched).
+  if (wasPublished) await publishStructureDoc(caller.schoolId, sref, { schoolId: caller.schoolId, termKey, classCode, items, dueAt }, termKey, now);
   await writeAudit({ source: "customer", action: "fee_structure_saved", entityCode: caller.schoolId, actorUid: caller.uid, outcome: "ok", details: { termKey, classCode, items: items.length } });
-  return { ok: true, id };
+  return { ok: true, id, live: wasPublished };
 });
 
-interface StructureDoc { schoolId: string; termKey: string; classCode: string; items: StructureItem[]; dueAt: number }
-interface StudentDoc { name?: string; admissionNo?: string; classCode?: string; archived?: boolean }
+export interface StructureDoc { schoolId: string; termKey: string; classCode: string; items: StructureItem[]; dueAt: number }
+export interface StudentDoc { name?: string; admissionNo?: string; classCode?: string; archived?: boolean }
 
 /** Merge one term for one student into their account, in a transaction (PAY credits the same document when a payment settles). */
-async function applyStudent(schoolId: string, termKey: string, studentId: string, st: StudentDoc, structure: StructureDoc | null, override: Override | undefined, now: number): Promise<void> {
+export async function applyStudent(schoolId: string, termKey: string, studentId: string, st: StudentDoc, structure: StructureDoc | null, override: Override | undefined, now: number): Promise<void> {
   const aref = db.collection(C.accounts).doc(`${schoolId}_${studentId}`);
   const items = structure?.items ?? [];
   const desired = desiredCharges(termKey, items, structure?.dueAt ?? now, override);
@@ -185,6 +189,18 @@ async function applyStudent(schoolId: string, termKey: string, studentId: string
   });
 }
 
+/** Applies one saved class structure to every active student in that class and stamps it published. Returns the student count. */
+export async function publishStructureDoc(schoolId: string, ref: FirebaseFirestore.DocumentReference, s: StructureDoc, termKey: string, now: number): Promise<number> {
+  const roster = (await db.collection(C.students).where("schoolId", "==", schoolId).where("classCode", "==", s.classCode).limit(2000).get()).docs.filter(d => !(d.data() as StudentDoc).archived);
+  const ovs = roster.length ? await db.getAll(...roster.map(d => db.collection(C.overrides).doc(`${schoolId}_${d.id}`))) : [];
+  const ovBy = new Map(ovs.map(o => [o.id, o.data() as Override | undefined]));
+  for (let i = 0; i < roster.length; i += 10) {
+    await Promise.all(roster.slice(i, i + 10).map(d => applyStudent(schoolId, termKey, d.id, d.data() as StudentDoc, s, ovBy.get(`${schoolId}_${d.id}`), now)));
+  }
+  await ref.update({ publishedAt: now, publishedCount: roster.length });
+  return roster.length;
+}
+
 export const publishFees = onCall({ ...OPTS, memory: "512MiB", timeoutSeconds: 300 }, async (request: Req) => {
   const caller = await requireSchoolAdmin(request.auth);
   const termKey = termKeyOf(request.data?.termKey);
@@ -195,17 +211,7 @@ export const publishFees = onCall({ ...OPTS, memory: "512MiB", timeoutSeconds: 3
   if (!structures.length) throw new HttpsError("failed-precondition", "Save the fee structure for that term first.");
   const now = Date.now();
   let students = 0;
-  for (const sd of structures) {
-    const s = sd.data() as StructureDoc;
-    const roster = (await db.collection(C.students).where("schoolId", "==", caller.schoolId).where("classCode", "==", s.classCode).limit(2000).get()).docs.filter(d => !(d.data() as StudentDoc).archived);
-    const ovs = roster.length ? await db.getAll(...roster.map(d => db.collection(C.overrides).doc(`${caller.schoolId}_${d.id}`))) : [];
-    const ovBy = new Map(ovs.map(o => [o.id, o.data() as Override | undefined]));
-    for (let i = 0; i < roster.length; i += 10) {
-      await Promise.all(roster.slice(i, i + 10).map(d => applyStudent(caller.schoolId, termKey, d.id, d.data() as StudentDoc, s, ovBy.get(`${caller.schoolId}_${d.id}`), now)));
-    }
-    await sd.ref.update({ publishedAt: now, publishedCount: roster.length });
-    students += roster.length;
-  }
+  for (const sd of structures) students += await publishStructureDoc(caller.schoolId, sd.ref, sd.data() as StructureDoc, termKey, now);
   await writeAudit({ source: "customer", action: "fees_published", entityCode: caller.schoolId, actorUid: caller.uid, outcome: "ok", details: { termKey, classes: structures.length, students } });
   return { ok: true, classes: structures.length, students };
 });

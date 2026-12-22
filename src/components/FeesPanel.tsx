@@ -3,6 +3,7 @@ import { previewTable } from '../shared/feeMath';
 import {
   Bank, FeeItem, FeePayment, FeeSettings, FeeStructure, StudentAccount, getFeeSettings, listAccounts, listFeeBanks, listPayments, listStructures,
   publishFees, saveFeeSettings, saveFeeStructure, saveSettlementAccount, saveStudentFeeOverride,
+  Branding, adminRequestFeePayment, getBranding, getPaymentStatus, getStudentPhone, removeSchoolLogo, saveSchoolBranding, saveSchoolLogo, sendFeeStructureSms,
 } from '../services/feesService';
 
 const kes = (minor: number) => `KES ${(minor / 100).toLocaleString('en-KE', { minimumFractionDigits: minor % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
@@ -44,7 +45,7 @@ export default function FeesPanel({ schoolId, classes, yearLabel, toast }: { sch
           </button>
         ))}
       </div>
-      {tab === 'setup' && <SetupTab settings={settings} onSaved={reload} toast={toast} />}
+      {tab === 'setup' && <SetupTab schoolId={schoolId} settings={settings} onSaved={reload} toast={toast} />}
       {tab === 'structure' && <StructureTab classes={classes} yearLabel={yearLabel} structures={structures} onChanged={reload} toast={toast} />}
       {tab === 'accounts' && <AccountsTab accounts={accounts} structures={structures} yearLabel={yearLabel} onChanged={reload} toast={toast} />}
       {tab === 'payments' && <PaymentsTab payments={payments} accounts={accounts} />}
@@ -53,7 +54,7 @@ export default function FeesPanel({ schoolId, classes, yearLabel, toast }: { sch
 }
 
 // ───────────────────────────────────────────────────────────────────────── Setup
-function SetupTab({ settings, onSaved, toast }: { settings: FeeSettings; onSaved: () => Promise<void>; toast: (m: string) => void }) {
+function SetupTab({ schoolId, settings, onSaved, toast }: { schoolId: string; settings: FeeSettings; onSaved: () => Promise<void>; toast: (m: string) => void }) {
   const existing = settings.parentSharePct;
   const [preset, setPreset] = useState<Preset>(existing === undefined ? null : existing === 100 ? 'parent' : existing === 0 ? 'school' : 'split');
   const [pct, setPct] = useState<string>(existing !== undefined && existing > 0 && existing < 100 ? String(existing) : '');
@@ -111,6 +112,7 @@ function SetupTab({ settings, onSaved, toast }: { settings: FeeSettings; onSaved
         </div>
       </div>
       <SettlementCard settings={settings} onSaved={onSaved} toast={toast} />
+      <BrandingCard schoolId={schoolId} toast={toast} />
     </>
   );
 }
@@ -179,6 +181,12 @@ function StructureTab({ classes, yearLabel, structures, onChanged, toast }: { cl
     } catch (e) { toast(errMsg(e)); }
     setBusy(false);
   }
+  async function sms() {
+    if (!window.confirm(`Text the fee structure link to every parent in ${cls}? This uses 3 message tokens per SMS segment, per parent.`)) return;
+    setBusy(true);
+    try { const r = await sendFeeStructureSms({ termKey, classCode: cls }); toast(`Sent to ${r.recipients} parent${r.recipients === 1 ? '' : 's'} (${r.tokens} tokens).`); } catch (e) { toast(errMsg(e)); }
+    setBusy(false);
+  }
   async function publishAll() {
     setBusy(true);
     try { const r = await publishFees({ termKey }); toast(`Published ${r.classes} class${r.classes === 1 ? '' : 'es'} to ${r.students} students.`); await onChanged(); } catch (e) { toast(errMsg(e)); }
@@ -208,7 +216,8 @@ function StructureTab({ classes, yearLabel, structures, onChanged, toast }: { cl
           <button className="btn-primary" style={{ flex: 2 }} disabled={busy || !cls || !due} onClick={() => save(true)}>{busy ? 'Working…' : 'Save and publish'}</button>
         </div>
         <button className="chip" style={{ marginTop: 10 }} disabled={busy} onClick={publishAll}>Publish every saved class for Term {term.slice(1)}</button>
-        <p style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 8 }}>Publishing is safe to repeat: it never removes money a parent has already paid. Students who join later get their fees the next time you publish.</p>
+        {existing && <button className="chip" style={{ marginTop: 10, marginLeft: 6 }} disabled={busy} onClick={sms}>Text this structure to parents</button>}
+        <p style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 8 }}>Once published, a structure stays live: later edits reach every student in the class, and students who join the class get their fees automatically. Money a parent has paid is never removed.</p>
       </div>
     </div>
   );
@@ -248,6 +257,23 @@ function AccountModal({ account, structures, yearLabel, onClose, onChanged, toas
   const [custom, setCustom] = useState({ name: '', amount: '', due: '' });
   const termKey = `${yearLabel}_${term}`;
   const structure = structures.find(s => s.termKey === termKey && s.classCode === account.classCode);
+  const [payPhone, setPayPhone] = useState(''); const [payAmt, setPayAmt] = useState(''); const [payMsg, setPayMsg] = useState('');
+  useEffect(() => { void getStudentPhone(account.studentId).then(setPayPhone).catch(() => undefined); }, [account.studentId]);
+  async function requestPayment() {
+    setBusy(true); setPayMsg('');
+    try {
+      const r = await adminRequestFeePayment({ studentId: account.studentId, payPhone, ...(payAmt ? { amountMinor: toMinor(payAmt) } : {}) });
+      setPayMsg(`${r.displayText}. Waiting for the parent to approve…`);
+      for (let i = 0; i < 22; i++) {
+        await new Promise(res => setTimeout(res, 4000));
+        const st = await getPaymentStatus(r.reference);
+        if (st.status === 'success') { setPayMsg(`Paid. Receipt ${st.receiptNo ?? ''} sent to the parent.`); await onChanged(); setBusy(false); return; }
+        if (st.status === 'failed' || st.status === 'rejected_amount') { setPayMsg('The payment was not completed.'); setBusy(false); return; }
+      }
+      setPayMsg('Still waiting. It will show under Payments once the parent approves.');
+    } catch (e) { setPayMsg(errMsg(e)); }
+    setBusy(false);
+  }
   const run = async (fn: () => Promise<unknown>, ok: string) => { setBusy(true); try { await fn(); toast(ok); await onChanged(); } catch (e) { toast(errMsg(e)); } setBusy(false); };
   const charges = Object.entries(account.charges ?? {}).sort((a, b) => a[1].dueAt - b[1].dueAt);
   return (
@@ -262,6 +288,17 @@ function AccountModal({ account, structures, yearLabel, onClose, onChanged, toas
             <span style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{kes(c.amountMinor)}<br /><span style={{ fontSize: 11, color: c.balanceMinor > 0 ? 'var(--red)' : 'var(--mint-d)' }}>{c.balanceMinor > 0 ? `owes ${kes(c.balanceMinor)}` : 'paid'}</span></span>
           </div>
         ))}
+        {account.owedMinor > 0 && (
+          <div className="form-group" style={{ marginTop: 16, padding: 12, border: '1px solid var(--border)', borderRadius: 10 }}>
+            <label className="form-label">Ask the parent to pay now (M-PESA prompt)</label>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <input className="form-input" style={{ flex: 1, minWidth: 0 }} inputMode="tel" placeholder="07XX XXX XXX" value={payPhone} onChange={e => setPayPhone(e.target.value.replace(/[^\d+]/g, '').slice(0, 14))} />
+              <input className="form-input" style={{ flex: 1, minWidth: 0 }} inputMode="decimal" placeholder={`KES (blank = ${kes(account.owedMinor)})`} value={payAmt} onChange={e => setPayAmt(e.target.value.replace(/[^\d.]/g, ''))} />
+            </div>
+            <button className="btn-primary" style={{ marginTop: 8, width: '100%' }} disabled={busy || payPhone.length < 10} onClick={requestPayment}>{busy && payMsg ? 'Waiting…' : 'Send payment request'}</button>
+            {payMsg && <p style={{ fontSize: 12, marginTop: 8 }}>{payMsg}</p>}
+          </div>
+        )}
         <div className="form-group" style={{ marginTop: 16 }}>
           <label className="form-label">Adjust a class fee for this student</label>
           <select className="form-select" value={term} onChange={e => setTerm(e.target.value)} style={{ marginBottom: 8 }}>{['T1', 'T2', 'T3'].map(t => <option key={t} value={t}>Term {t.slice(1)}</option>)}</select>
@@ -307,6 +344,55 @@ function PaymentsTab({ payments, accounts }: { payments: FeePayment[]; accounts:
           <div style={{ textAlign: 'right' }}><b style={{ fontSize: 13 }}>{kes(p.feeMinor)}</b><br /><span className={`tag ${tag(p.status)}`}>{p.status === 'success' ? 'Paid' : p.status === 'rejected_amount' ? 'Needs review' : p.status}</span></div>
         </div>
       ))}
+    </div>
+  );
+}
+
+// ───────────────────────────────────────────────────────────────────────── Branding (white label)
+function BrandingCard({ schoolId, toast }: { schoolId: string; toast: (m: string) => void }) {
+  const [b, setB] = useState<Required<Omit<Branding, 'hasLogo'>>>({ displayName: '', tagline: '', address: '', phone: '', email: '', accent: '#00a07a', footerNote: '' });
+  const [hasLogo, setHasLogo] = useState(false); const [preview, setPreview] = useState(''); const [busy, setBusy] = useState(false);
+  useEffect(() => { void getBranding(schoolId).then(x => { setB(v => ({ ...v, ...Object.fromEntries(Object.entries(x).filter(([, val]) => typeof val === 'string')) })); setHasLogo(!!x.hasLogo); }).catch(() => undefined); }, [schoolId]);
+  const set = (k: keyof typeof b) => (e: { target: { value: string } }) => setB({ ...b, [k]: e.target.value });
+  async function save() { setBusy(true); try { await saveSchoolBranding(b); toast('Saved.'); } catch (e) { toast(errMsg(e)); } setBusy(false); }
+  function pick(file: File | undefined) {
+    if (!file) return;
+    if (file.size > 500 * 1024) return toast('That logo is larger than 500 KB. Please use a smaller image.');
+    if (!/^image\/(png|jpeg|webp)$/.test(file.type)) return toast('Use a PNG, JPG or WebP image.');
+    const r = new FileReader();
+    r.onload = async () => {
+      const url = String(r.result); setBusy(true);
+      try { await saveSchoolLogo({ base64: url.slice(url.indexOf(',') + 1) }); setPreview(url); setHasLogo(true); toast('Logo saved.'); } catch (e) { toast(errMsg(e)); }
+      setBusy(false);
+    };
+    r.readAsDataURL(file);
+  }
+  const initials = (b.displayName || 'S').split(/\s+/).filter(w => /^[A-Za-z]/.test(w)).slice(0, 2).map(w => w[0].toUpperCase()).join('') || 'S';
+  return (
+    <div className="card" style={{ marginTop: 12 }}>
+      <div className="card-header"><div className="card-title">Receipts and documents (your branding)</div></div>
+      <div className="card-body">
+        <p style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 10 }}>Receipts and fee structures carry your school's name and colours. Upload a clean logo (PNG, JPG or WebP, up to 500 KB). Without one, we design the header from your details and colour.</p>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 12, borderBottom: `3px solid ${b.accent}`, marginBottom: 12 }}>
+          {preview ? <img src={preview} alt="" style={{ maxHeight: 48, maxWidth: 140 }} /> : hasLogo ? <span className="tag tag-mint">Logo uploaded</span> : <div style={{ width: 44, height: 44, borderRadius: '50%', background: b.accent, color: '#fff', display: 'grid', placeItems: 'center', fontWeight: 700 }}>{initials}</div>}
+          <div style={{ minWidth: 0 }}><b style={{ fontSize: 14 }}>{b.displayName || 'Your school name'}</b><div style={{ fontSize: 11, color: 'var(--text-3)' }}>{b.tagline || b.address || 'Preview'}</div></div>
+        </div>
+        <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+          <label className="btn-secondary" style={{ cursor: 'pointer', flex: 1, textAlign: 'center' }}>{hasLogo ? 'Replace logo' : 'Upload logo'}<input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={e => { pick(e.target.files?.[0]); e.target.value = ''; }} /></label>
+          {hasLogo && <button className="btn-secondary" disabled={busy} onClick={async () => { setBusy(true); try { await removeSchoolLogo({}); setHasLogo(false); setPreview(''); } catch (e) { toast(errMsg(e)); } setBusy(false); }}>Remove</button>}
+        </div>
+        <div className="form-group"><label className="form-label">Name on documents</label><input className="form-input" maxLength={80} value={b.displayName} onChange={set('displayName')} /></div>
+        <div className="form-group"><label className="form-label">Tagline (optional)</label><input className="form-input" maxLength={100} value={b.tagline} onChange={set('tagline')} /></div>
+        <div className="form-group"><label className="form-label">Address</label><input className="form-input" maxLength={120} value={b.address} onChange={set('address')} /></div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <div className="form-group" style={{ flex: 1 }}><label className="form-label">Phone</label><input className="form-input" maxLength={30} value={b.phone} onChange={set('phone')} /></div>
+          <div className="form-group" style={{ flex: 1 }}><label className="form-label">Email</label><input className="form-input" maxLength={80} value={b.email} onChange={set('email')} /></div>
+        </div>
+        <div className="form-group"><label className="form-label">Colour</label><input type="color" value={b.accent} onChange={set('accent')} style={{ width: 64, height: 36, border: 0, background: 'none' }} /></div>
+        <div className="form-group"><label className="form-label">Footer note (optional)</label><input className="form-input" maxLength={160} value={b.footerNote} onChange={set('footerNote')} placeholder="e.g. Fees are non-refundable." /></div>
+        <button className="btn-primary" style={{ width: '100%' }} disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save branding'}</button>
+        <p style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 8 }}>Every document ends with the Shule Yangu and Samuhia footer.</p>
+      </div>
     </div>
   );
 }

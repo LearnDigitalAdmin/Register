@@ -37,3 +37,32 @@ export async function listPayments(schoolId: string): Promise<FeePayment[]> {
   const s = await getDocs(query(collection(db, 'feePayments'), where('schoolId', '==', schoolId), limit(200)));
   return s.docs.map(d => ({ id: d.id, ...(d.data() as Omit<FeePayment, 'id'>) })).sort((a, b) => b.createdAt - a.createdAt);
 }
+
+export interface Branding { displayName?: string; tagline?: string; address?: string; phone?: string; email?: string; accent?: string; footerNote?: string; hasLogo?: boolean }
+export const saveSchoolBranding = call<Required<Omit<Branding, 'hasLogo'>>, { ok: true }>('saveSchoolBranding');
+export const saveSchoolLogo = call<{ base64: string }, { ok: true }>('saveSchoolLogo');
+export const removeSchoolLogo = call<Record<string, never>, { ok: true }>('removeSchoolLogo');
+export const adminRequestFeePayment = call<{ studentId: string; payPhone: string; amountMinor?: number }, { ok: true; reference: string; displayText: string; chargeMinor: number; parentExtraMinor: number }>('adminRequestFeePayment');
+export const sendFeeStructureSms = call<{ termKey: string; classCode: string }, { ok: true; recipients: number; tokens: number }>('sendFeeStructureSms');
+
+export async function getBranding(schoolId: string): Promise<Branding> {
+  const s = await getDoc(doc(db, 'schoolBranding', schoolId));
+  return (s.data() as Branding | undefined) ?? {};
+}
+export async function getStudentPhone(studentId: string): Promise<string> {
+  const s = await getDoc(doc(db, 'students', studentId));
+  const d = s.data() as { parentPhone?: string; parentWhatsApp?: string } | undefined;
+  return d?.parentPhone || d?.parentWhatsApp || '';
+}
+export async function getPaymentStatus(reference: string): Promise<{ status: string; receiptNo?: string }> {
+  const s = await getDoc(doc(db, 'feePayments', reference));
+  return (s.data() as { status: string; receiptNo?: string } | undefined) ?? { status: 'pending' };
+}
+export async function listClassAccounts(schoolId: string, classCodes: string[]): Promise<StudentAccount[]> {
+  const out: StudentAccount[] = [];
+  for (const c of classCodes) {
+    const s = await getDocs(query(collection(db, 'studentAccounts'), where('schoolId', '==', schoolId), where('classCode', '==', c), limit(500)));
+    out.push(...s.docs.map(d => ({ id: d.id, ...(d.data() as Omit<StudentAccount, 'id'>) })));
+  }
+  return out;
+}

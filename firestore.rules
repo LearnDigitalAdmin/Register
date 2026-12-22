@@ -250,9 +250,15 @@ service cloud.firestore {
       allow read: if resource != null && isSchoolAdminOf(resource.data.schoolId);
       allow write: if false;
     }
+    // Teachers may read the fee accounts of students in THEIR classes (balances and charges, nothing else: no payments, receipts or settings).
+    // Teacher queries must include where('classCode','==',...) so Firestore can prove the class is theirs.
     match /studentAccounts/{id} {
-      allow read: if resource != null && isSchoolAdminOf(resource.data.schoolId);
+      allow read: if resource != null && hasClassAccess(resource.data.schoolId, resource.data.classCode);
       allow write: if false;
+    }
+    match /schoolBranding/{schoolId} {
+      allow read: if isSchoolAdminOf(schoolId);
+      allow write: if false;   // saved by saveSchoolBranding; the logo itself (schoolLogos) is server-only
     }
     match /feePayments/{id} {
       allow read: if resource != null && isSchoolAdminOf(resource.data.schoolId);

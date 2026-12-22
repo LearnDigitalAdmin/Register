@@ -51,6 +51,7 @@ import HolidaySettingsPanel from '../components/HolidaySettingsPanel';
 import SupportAgentsPanel from '../components/SupportAgentsPanel';
 import DeskRequestsPanel from '../components/DeskRequestsPanel';
 import FeesPanel from '../components/FeesPanel';
+import TeacherFeesView from '../components/TeacherFeesView';
 import TeacherTokenAllocationModal from '../components/TeacherTokenAllocationModal';
 
 
@@ -269,7 +270,7 @@ function MobileDrawerNav({
     { id: 'logs',      icon: '🗂️', label: 'Msg Logs' },
     { id: 'reports',   icon: '📊', label: 'Reports' },
     { id: 'academicYears', icon: '🎓', label: 'Academic Years', adminOnly: true },
-    { id: 'fees', icon: '💳', label: 'School Fees', adminOnly: true },
+    { id: 'fees', icon: '💳', label: 'School Fees' },
     { id: 'deskRequests', icon: '🛟', label: 'Desk requests', adminOnly: true },
     { id: 'settings',  icon: '⚙️', label: 'Settings', adminOnly: true },
   ];
@@ -902,7 +903,7 @@ export default function AppDashboard() {
     { id: 'logs',      icon: '🗂️', label: 'Message Logs' },
     { id: 'reports',   icon: '📊', label: 'Reports' },
     { id: 'academicYears', icon: '🎓', label: 'Academic Years', adminOnly: true },
-    { id: 'fees', icon: '💳', label: 'School Fees', adminOnly: true },
+    { id: 'fees', icon: '💳', label: 'School Fees' },
     { id: 'deskRequests', icon: '🛟', label: 'Desk requests', adminOnly: true },
     { id: 'settings',  icon: '⚙️', label: 'Settings', adminOnly: true },
   ];
@@ -1821,11 +1822,13 @@ export default function AppDashboard() {
         )}
 
         {/* ── SCHOOL FEES ───────────────────────────────────────────────── */}
-        {panel === 'fees' && isAdmin && (
+        {panel === 'fees' && (
           <>
             <div className="page-header"><div><div className="page-title">School Fees</div><div className="page-sub">Fee structure, balances and payments</div></div></div>
             <div className="page-body">
-              <FeesPanel schoolId={schoolId} classes={classStructure?.classes ?? []} yearLabel={activeAcademicYearId.split('_').pop() || String(new Date().getFullYear())} toast={toast} />
+              {isAdmin
+                ? <FeesPanel schoolId={schoolId} classes={classStructure?.classes ?? []} yearLabel={activeAcademicYearId.split('_').pop() || String(new Date().getFullYear())} toast={toast} />
+                : <TeacherFeesView schoolId={schoolId} classes={myAssignedClasses.length ? myAssignedClasses : (classStructure?.classes ?? [])} />}
             </div>
           </>
         )}

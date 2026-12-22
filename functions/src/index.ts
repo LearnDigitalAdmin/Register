@@ -12,6 +12,7 @@ export { createScheduledMessage, editScheduledMessage, stopScheduledMessage, res
 export { allocateTokensToTeachers } from "./tokenAllocation";
 export { recheckInsufficientSchedulesOnTopUp } from "./insufficientTokensRecheck";
 export { saveFeeSettings, listFeeBanks, saveSettlementAccount, reviewSettlement, saveFeeStructure, publishFees, saveStudentFeeOverride } from "./fees/feeCallables";
+export { saveSchoolBranding, saveSchoolLogo, removeSchoolLogo, adminRequestFeePayment, sendFeeStructureSms, autoApplyFees } from "./fees/feeExtras";
 
 if (!admin.apps.length) {
   admin.initializeApp();
