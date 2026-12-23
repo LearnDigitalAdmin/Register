@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { previewTable } from '../shared/feeMath';
+import { levelOf, streamsOfLevel } from '../shared/classLevels';
 import {
   Bank, FeeItem, FeePayment, FeeSettings, FeeStructure, StudentAccount, getFeeSettings, listAccounts, listFeeBanks, listPayments, listStructures,
   publishFees, saveFeeSettings, saveFeeStructure, saveSettlementAccount, saveStudentFeeOverride,
@@ -12,7 +13,7 @@ const errMsg = (e: unknown) => (e as { message?: string })?.message?.replace(/^.
 type Tab = 'setup' | 'structure' | 'accounts' | 'payments';
 type Preset = 'parent' | 'split' | 'school' | null;
 
-export default function FeesPanel({ schoolId, classes, yearLabel, toast }: { schoolId: string; classes: string[]; yearLabel: string; toast: (m: string) => void }) {
+export default function FeesPanel({ schoolId, classes, levels, yearLabel, toast }: { schoolId: string; classes: string[]; levels: string[]; yearLabel: string; toast: (m: string) => void }) {
   const [tab, setTab] = useState<Tab>('setup');
   const [settings, setSettings] = useState<FeeSettings>({});
   const [structures, setStructures] = useState<FeeStructure[]>([]);
@@ -46,8 +47,8 @@ export default function FeesPanel({ schoolId, classes, yearLabel, toast }: { sch
         ))}
       </div>
       {tab === 'setup' && <SetupTab schoolId={schoolId} settings={settings} onSaved={reload} toast={toast} />}
-      {tab === 'structure' && <StructureTab classes={classes} yearLabel={yearLabel} structures={structures} onChanged={reload} toast={toast} />}
-      {tab === 'accounts' && <AccountsTab accounts={accounts} structures={structures} yearLabel={yearLabel} onChanged={reload} toast={toast} />}
+      {tab === 'structure' && <StructureTab classes={classes} levels={levels} yearLabel={yearLabel} structures={structures} onChanged={reload} toast={toast} />}
+      {tab === 'accounts' && <AccountsTab accounts={accounts} structures={structures} levels={levels} yearLabel={yearLabel} onChanged={reload} toast={toast} />}
       {tab === 'payments' && <PaymentsTab payments={payments} accounts={accounts} />}
     </div>
   );
@@ -160,8 +161,19 @@ function SettlementCard({ settings, onSaved, toast }: { settings: FeeSettings; o
 }
 
 // ───────────────────────────────────────────────────────────────────────── Structure
-function StructureTab({ classes, yearLabel, structures, onChanged, toast }: { classes: string[]; yearLabel: string; structures: FeeStructure[]; onChanged: () => Promise<void>; toast: (m: string) => void }) {
-  const [term, setTerm] = useState('T1'); const [cls, setCls] = useState(classes[0] ?? '');
+function StructureTab({ classes, levels, yearLabel, structures, onChanged, toast }: { classes: string[]; levels: string[]; yearLabel: string; structures: FeeStructure[]; onChanged: () => Promise<void>; toast: (m: string) => void }) {
+  // Pick a whole level (every stream) or a single stream. A stream's own structure overrides its level's.
+  const options = useMemo(() => {
+    if (!levels.length) return classes.map(c => ({ value: c, label: c }));
+    const out: { value: string; label: string }[] = [];
+    for (const lv of levels) {
+      const streams = streamsOfLevel(lv, classes, levels);
+      out.push({ value: lv, label: streams.length ? `${lv} (all streams)` : lv });
+      for (const s of streams) out.push({ value: s, label: `   ${s} only` });
+    }
+    return out;
+  }, [classes, levels]);
+  const [term, setTerm] = useState('T1'); const [cls, setCls] = useState(options[0]?.value ?? classes[0] ?? '');
   const termKey = `${yearLabel}_${term}`;
   const existing = structures.find(s => s.termKey === termKey && s.classCode === cls);
   const [rows, setRows] = useState<{ id?: string; name: string; amount: string }[]>([{ name: '', amount: '' }]);
@@ -199,8 +211,9 @@ function StructureTab({ classes, yearLabel, structures, onChanged, toast }: { cl
       <div className="card-body">
         <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
           <select className="form-select" value={term} onChange={e => setTerm(e.target.value)} style={{ flex: 1 }}>{['T1', 'T2', 'T3'].map(t => <option key={t} value={t}>Term {t.slice(1)}</option>)}</select>
-          <select className="form-select" value={cls} onChange={e => setCls(e.target.value)} style={{ flex: 2 }}>{classes.map(c => <option key={c}>{c}</option>)}</select>
+          <select className="form-select" value={cls} onChange={e => setCls(e.target.value)} style={{ flex: 2 }}>{options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
         </div>
+        {levels.includes(cls) && streamsOfLevel(cls, classes, levels).length > 0 && <p style={{ fontSize: 11.5, color: 'var(--text-2)', marginBottom: 8 }}>This applies to every stream of {cls}. Save a different structure for one stream to give it its own fees.</p>}
         {rows.map((r, i) => (
           <div key={i} style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
             <input className="form-input" style={{ flex: 2 }} placeholder="Item (e.g. Tuition)" maxLength={60} value={r.name} onChange={e => setRows(rs => rs.map((x, j) => j === i ? { ...x, name: e.target.value } : x))} />
@@ -224,7 +237,7 @@ function StructureTab({ classes, yearLabel, structures, onChanged, toast }: { cl
 }
 
 // ───────────────────────────────────────────────────────────────────────── Accounts
-function AccountsTab({ accounts, structures, yearLabel, onChanged, toast }: { accounts: StudentAccount[]; structures: FeeStructure[]; yearLabel: string; onChanged: () => Promise<void>; toast: (m: string) => void }) {
+function AccountsTab({ accounts, structures, levels, yearLabel, onChanged, toast }: { accounts: StudentAccount[]; structures: FeeStructure[]; levels: string[]; yearLabel: string; onChanged: () => Promise<void>; toast: (m: string) => void }) {
   const [q, setQ] = useState(''); const [open, setOpen] = useState<StudentAccount | null>(null);
   const list = useMemo(() => {
     const t = q.trim().toLowerCase();
@@ -245,18 +258,19 @@ function AccountsTab({ accounts, structures, yearLabel, onChanged, toast }: { ac
           </div>
         ))}
       </div>
-      {open && <AccountModal account={open} structures={structures} yearLabel={yearLabel} onClose={() => setOpen(null)} onChanged={onChanged} toast={toast} />}
+      {open && <AccountModal account={open} structures={structures} levels={levels} yearLabel={yearLabel} onClose={() => setOpen(null)} onChanged={onChanged} toast={toast} />}
     </>
   );
 }
 
-function AccountModal({ account, structures, yearLabel, onClose, onChanged, toast }: { account: StudentAccount; structures: FeeStructure[]; yearLabel: string; onClose: () => void; onChanged: () => Promise<void>; toast: (m: string) => void }) {
+function AccountModal({ account, structures, levels, yearLabel, onClose, onChanged, toast }: { account: StudentAccount; structures: FeeStructure[]; levels: string[]; yearLabel: string; onClose: () => void; onChanged: () => Promise<void>; toast: (m: string) => void }) {
   const [busy, setBusy] = useState(false);
   const [term, setTerm] = useState('T1');
   const [edit, setEdit] = useState<{ itemId: string; amount: string } | null>(null);
   const [custom, setCustom] = useState({ name: '', amount: '', due: '' });
   const termKey = `${yearLabel}_${term}`;
-  const structure = structures.find(s => s.termKey === termKey && s.classCode === account.classCode);
+  const lv = levelOf(account.classCode, levels);
+  const structure = structures.find(s => s.termKey === termKey && s.classCode === account.classCode) ?? (lv ? structures.find(s => s.termKey === termKey && s.classCode === lv) : undefined);
   const [payPhone, setPayPhone] = useState(''); const [payAmt, setPayAmt] = useState(''); const [payMsg, setPayMsg] = useState('');
   useEffect(() => { void getStudentPhone(account.studentId).then(setPayPhone).catch(() => undefined); }, [account.studentId]);
   async function requestPayment() {

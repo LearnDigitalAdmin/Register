@@ -9,7 +9,8 @@ import { onDocumentWritten } from "firebase-functions/firestore";
 import { deskDb as db, requireSchoolAdmin, writeAudit } from "../deskStore";
 import { REGISTER_SECRETS_BUNDLE, bundleSecret } from "./secrets";
 import { StructureDoc, StudentDoc, applyStudent } from "./feeCallables";
-import { Override, TERM_KEY, classKey } from "./feeData";
+import { Override, TERM_KEY } from "./feeData";
+import { levelOf } from "../shared/classLevels";
 
 const REGION = "africa-south1";
 const OPTS = { region: REGION, memory: "256MiB" as const, timeoutSeconds: 30, maxInstances: 10 };
@@ -128,14 +129,16 @@ export const autoApplyFees = onDocumentWritten({ document: "students/{studentId}
   if (a.archived || !a.schoolId || !a.classCode) return;
   const b = event.data?.before.exists ? (event.data.before.data() as StudentDoc) : undefined;
   if (b && !b.archived && b.classCode === a.classCode) return;     // nothing relevant changed
-  const structures = (await db.collection("feeStructures").where("schoolId", "==", a.schoolId).where("classCode", "==", a.classCode).limit(20).get()).docs
+  // Every published structure for this student's stream or level, one per term (the stream's own beats the level's).
+  const cs = (await db.collection("classStructures").doc(a.schoolId).get()).data() as { levels?: string[] } | undefined;
+  const lv = levelOf(a.classCode, cs?.levels ?? []);
+  const wanted = [a.classCode, ...(lv && lv !== a.classCode ? [lv] : [])];
+  const docs = (await db.collection("feeStructures").where("schoolId", "==", a.schoolId).where("classCode", "in", wanted).limit(40).get()).docs
     .filter(d => (d.data() as { publishedAt?: number | null }).publishedAt);
-  if (!structures.length) return;
+  if (!docs.length) return;
+  const byTerm = new Map<string, StructureDoc>();
+  for (const d of docs) { const s = d.data() as StructureDoc; if (!byTerm.has(s.termKey) || s.classCode === a.classCode) byTerm.set(s.termKey, s); }
   const ov = (await db.collection("feeOverrides").doc(`${a.schoolId}_${event.params.studentId}`).get()).data() as Override | undefined;
   const now = Date.now();
-  for (const d of structures) {
-    const s = d.data() as StructureDoc;
-    if (d.id !== `${a.schoolId}_${s.termKey}_${classKey(a.classCode)}`) continue;
-    await applyStudent(a.schoolId, s.termKey, event.params.studentId, a, s, ov, now);
-  }
+  for (const s of byTerm.values()) await applyStudent(a.schoolId, s.termKey, event.params.studentId, a, s, ov, now);
 });

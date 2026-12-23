@@ -11,6 +11,7 @@ import { DESK_TOP_CODE, OutboxSupportItem } from "../deskContract";
 import { HP_SMS_USERID, HP_SMS_PASSWORD, HP_SMS_APIKEY, HP_SMS_SENDERID, sendHostPinnacleSms, normalizeSmsPhone } from "../smsSender";
 import { REGISTER_SECRETS_BUNDLE, bundleSecret } from "./secrets";
 import { reservePayCode } from "./payCode";
+import { classesOfLevel, levelOf } from "../shared/classLevels";
 import { Charge, CustomItem, Override, StructureItem, TERM_KEY, classKey, desiredCharges, dueAtFromIso, reconcileTerm, validateItems } from "./feeData";
 
 const REGION = "africa-south1";
@@ -32,11 +33,23 @@ const str = (v: unknown, min: number, max: number, what: string): string => {
   return s;
 };
 
+interface Structure { classes: string[]; levels: string[] }
+async function loadStructure(schoolId: string): Promise<Structure> {
+  const cs = (await db.collection(C.classStructures).doc(schoolId).get()).data() as { classes?: string[]; levels?: string[] } | undefined;
+  return { classes: cs?.classes ?? [], levels: cs?.levels ?? [] };
+}
+/** A class (a stream such as "Grade 6B") or a whole level ("Grade 6", every stream). */
 async function requireClass(schoolId: string, classCode: unknown): Promise<string> {
   const code = str(classCode, 1, 40, "Class");
-  const cs = (await db.collection(C.classStructures).doc(schoolId).get()).data() as { classes?: string[] } | undefined;
-  if (!cs?.classes?.includes(code)) bad("That class is not part of your school.");
+  const cs = await loadStructure(schoolId);
+  if (!cs.classes.includes(code) && !cs.levels.includes(code)) bad("That class is not part of your school.");
   return code;
+}
+/** The structure a student follows for a term: their own stream's if it exists, otherwise their level's. */
+export async function structureKeyFor(schoolId: string, termKey: string, classCode: string, cs?: Structure): Promise<string[]> {
+  const s = cs ?? await loadStructure(schoolId);
+  const lv = levelOf(classCode, s.levels);
+  return [`${schoolId}_${termKey}_${classKey(classCode)}`, ...(lv && lv !== classCode ? [`${schoolId}_${termKey}_${classKey(lv)}`] : [])];
 }
 const termKeyOf = (v: unknown): string => (typeof v === "string" && TERM_KEY.test(v) ? v : bad("Choose a valid term."));
 
@@ -61,6 +74,8 @@ export const saveFeeSettings = onCall(OPTS, async (request: Req) => {
   const payCode = prev?.payCode || await reservePayCode(db, caller.schoolId);
   const now = Date.now();
   await ref.set({ parentSharePct: pct, payCode, costChosenAt: prev?.costChosenAt ?? now, updatedAt: now, updatedBy: caller.uid }, { merge: true });
+  // Lets parents find the school by name in the Pay app (name + pay code only; nothing else is exposed).
+  await db.collection("feeSchoolIndex").doc(caller.schoolId).set({ schoolId: caller.schoolId, name: caller.school.name, nameLower: caller.school.name.toLowerCase().trim(), payCode, updatedAt: now });
   await writeAudit({ source: "customer", action: "fee_cost_share_saved", entityCode: caller.schoolId, actorUid: caller.uid, outcome: "ok", details: { parentSharePct: pct } });
   return { ok: true, payCode };
 });
@@ -191,7 +206,18 @@ export async function applyStudent(schoolId: string, termKey: string, studentId:
 
 /** Applies one saved class structure to every active student in that class and stamps it published. Returns the student count. */
 export async function publishStructureDoc(schoolId: string, ref: FirebaseFirestore.DocumentReference, s: StructureDoc, termKey: string, now: number): Promise<number> {
-  const roster = (await db.collection(C.students).where("schoolId", "==", schoolId).where("classCode", "==", s.classCode).limit(2000).get()).docs.filter(d => !(d.data() as StudentDoc).archived);
+  const cs = await loadStructure(schoolId);
+  let targets = [s.classCode];
+  if (cs.levels.includes(s.classCode)) {
+    // A level structure covers every stream under it, except streams that have their own structure for this term.
+    const own = new Set((await db.collection(C.structures).where("schoolId", "==", schoolId).where("termKey", "==", termKey).get()).docs.map(d => (d.data() as StructureDoc).classCode));
+    targets = classesOfLevel(s.classCode, cs.classes, cs.levels).filter(c => c === s.classCode || !own.has(c));
+  }
+  const roster: FirebaseFirestore.QueryDocumentSnapshot[] = [];
+  for (let k = 0; k < targets.length; k += 30) {
+    const part = await db.collection(C.students).where("schoolId", "==", schoolId).where("classCode", "in", targets.slice(k, k + 30)).limit(2000).get();
+    roster.push(...part.docs.filter(d => !(d.data() as StudentDoc).archived));
+  }
   const ovs = roster.length ? await db.getAll(...roster.map(d => db.collection(C.overrides).doc(`${schoolId}_${d.id}`))) : [];
   const ovBy = new Map(ovs.map(o => [o.id, o.data() as Override | undefined]));
   for (let i = 0; i < roster.length; i += 10) {
@@ -244,8 +270,12 @@ export const saveStudentFeeOverride = onCall(OPTS, async (request: Req) => {
     delete next.custom![str(request.data?.customId, 1, 24, "Item")];
   } else bad("Unknown action.");
   await oref.set({ schoolId: caller.schoolId, studentId, adjust: next.adjust, custom: next.custom, updatedAt: now, updatedBy: caller.uid });
-  const sSnap = await db.collection(C.structures).doc(`${caller.schoolId}_${termKey}_${classKey(st.classCode ?? "")}`).get();
-  await applyStudent(caller.schoolId, termKey, studentId, st, sSnap.exists ? (sSnap.data() as StructureDoc) : null, next, now);
+  let found: StructureDoc | null = null;
+  for (const key of await structureKeyFor(caller.schoolId, termKey, st.classCode ?? "")) {
+    const snap = await db.collection(C.structures).doc(key).get();
+    if (snap.exists) { found = snap.data() as StructureDoc; break; }
+  }
+  await applyStudent(caller.schoolId, termKey, studentId, st, found, next, now);
   await writeAudit({ source: "customer", action: "fee_override_saved", entityCode: caller.schoolId, actorUid: caller.uid, outcome: "ok", details: { studentId, termKey, action: String(action) } });
   return { ok: true };
 });
