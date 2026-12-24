@@ -267,7 +267,7 @@ export default function Landing() {
           borderRadius: 16, padding: '20px 22px',
         }}>
           <div style={{ fontSize: 10, fontWeight: 700, color: 'rgba(255,255,255,.35)', letterSpacing: 1, textTransform: 'uppercase', marginBottom: 14 }}>
-            Coming to the Cogvana platform
+            Coming to the Samuhia platform
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
             {[
@@ -406,7 +406,7 @@ export default function Landing() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 760, margin: '0 auto' }}>
           {[
             { q: 'Is MyRegister really free?', a: 'Yes. The whole platform \u2014 attendance, reports, analytics, multiple classes \u2014 is free, with no subscription. The only cost is SMS tokens, and you only buy them when you want to message parents.' },
-            { q: 'Who is Samuhia? Why does an SMS say it\u2019s from Samuhia?', a: 'Samuhia is the name MyRegister sends its SMS under, and the name you\u2019ll see when topping up tokens via M-Pesa. MyRegister is built by Cogvana \u2014 Samuhia is simply the name parents and schools see day to day.' },
+            { q: 'Who is Samuhia? Why does an SMS say it\u2019s from Samuhia?', a: 'Samuhia is the name MyRegister sends its SMS under, and the name you\u2019ll see when topping up tokens via M-Pesa. MyRegister is built by Samuhia \u2014 Samuhia is simply the name parents and schools see day to day.' },
             { q: 'Does it work for CBC and 8-4-4 schools?', a: 'Yes \u2014 registers, attendance history and reports work the same way for both curricula.' },
             { q: 'How do parents get notified?', a: 'The moment a teacher saves a register, an SMS goes out automatically to the parents of any student marked absent or late. No extra step, nothing to remember.' },
           ].map(item => (
@@ -427,7 +427,7 @@ export default function Landing() {
         <div className="footer-brand">
           <div className="lp-logo">my<span>register</span></div>
           <p style={{ fontSize: 13, color: 'rgba(255,255,255,.4)', lineHeight: 1.7, marginTop: 12, maxWidth: 260, fontFamily: "'Literata',serif" }}>
-            Kenya's school operations platform — free to use, with SMS sent under our trusted Samuhia name. Built by Cogvana, for teachers who care about education.
+            Kenya's school operations platform — free to use, with SMS sent under our trusted Samuhia name. Built by Samuhia, for teachers who care about education.
           </p>
           {/* Contact button in footer */}
           <button
@@ -467,7 +467,7 @@ export default function Landing() {
       </footer>
 
       <div className="bottom-bar">
-        <p style={{ fontSize: 12, color: 'rgba(255,255,255,.3)', margin: 0 }}>© 2026 Cogvana. SMS sent as Samuhia. Made with love in Kenya.</p>
+        <p style={{ fontSize: 12, color: 'rgba(255,255,255,.3)', margin: 0 }}>© 2026 Samuhia. SMS sent as Samuhia. Made with love in Kenya.</p>
         <p style={{ fontSize: 12, color: 'rgba(255,255,255,.3)', margin: 0 }}>Platform free · Pay only for SMS</p>
       </div>
 

@@ -1,6 +1,6 @@
 # ============================================================================
 # MyRegister — Kenya's School Register & Parent SMS Platform
-# Built by Samuhia (Cogvana) · https://myregister.co.ke
+# Built by Samuhia (Samuhia) · https://myregister.co.ke
 # ============================================================================
 
 # ── Standard web crawlers ───────────────────────────────────────────────────

@@ -57,17 +57,17 @@ to point to.
 
 ### 3. Brand hierarchy, made explicit and consistent
 Based on what you told me and what the codebase itself confirms (Paystack processes the
-"M-Pesa" payments, `cogvana.co.ke` is the real contact domain, `ContactUs.tsx` already
-says "Part of Cogvana"), I standardized on:
+"M-Pesa" payments, `samuhia.co.ke` is the real contact domain, `ContactUs.tsx` already
+says "Part of Samuhia"), I standardized on:
 
-> **Cogvana** — the technology company. **Samuhia** — Cogvana's client-facing brand
+> **Samuhia** — the technology company. **Samuhia** — Samuhia's client-facing brand
 > (SMS sender ID, WhatsApp contact name, Paystack/M-Pesa checkout name). **MyRegister**
 > — the product.
 
-Previously the site called it "Samuhia Businesses, also known as Cogvana," which reads
+Previously the site called it "Samuhia Businesses, also known as Samuhia," which reads
 as two names for one thing rather than a company + its consumer brand. I corrected this
 in:
-- `index.html`'s Organization/SoftwareApplication/WebSite JSON-LD (`Cogvana` is now the
+- `index.html`'s Organization/SoftwareApplication/WebSite JSON-LD (`Samuhia` is now the
   entity, `Samuhia` is a nested `Brand`)
 - Two new FAQ entries, in both the JSON-LD **and** visibly on the page, that directly
   answer "**Who is Samuhia? Why did I get an SMS from Samuhia?**" — this is a real
@@ -90,7 +90,7 @@ in:
   second, differently-worded shot at the same search intent).
 - **Pricing section**: added one line clarifying that the M-Pesa/Paystack prompt will
   show "Samuhia," not a third party — pre-empts a real support question.
-- **Footer**: tagline and copyright line now state the Cogvana/Samuhia relationship
+- **Footer**: tagline and copyright line now state the Samuhia/Samuhia relationship
   plainly, and the year was bumped to 2026.
 - **Semantic HTML**: wrapped the nav in `<header>` and the main content in `<main>` —
   free, safe improvement for accessibility and crawlers, no visual or behavioral change.

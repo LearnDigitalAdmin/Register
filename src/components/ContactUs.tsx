@@ -11,17 +11,17 @@ interface Props {
 
 const PHONE       = '0791286165';
 const PHONE_HREF  = 'tel:+254791286165';
-const WA_HREF     = 'https://wa.me/254791286165';
-const WA_NUM      = '+254 791 286 165';
+const WA_HREF     = 'https://wa.me/254101716473';
+const WA_NUM      = '+254791286165';
 
-const EMAIL_GENERAL      = 'info@cogvana.co.ke';
-const EMAIL_GENERAL_HREF = 'mailto:info@cogvana.co.ke';
-const EMAIL_GENERAL_ALT      = 'cogvana@gmail.com';
-const EMAIL_GENERAL_ALT_HREF = 'mailto:cogvana@gmail.com';
-const EMAIL_SALES        = 'sales@cogvana.co.ke';
-const EMAIL_SALES_HREF   = 'mailto:sales@cogvana.co.ke';
-const EMAIL_SUPPORT      = 'sam.muhia@cogvana.co.ke';
-const EMAIL_SUPPORT_HREF = 'mailto:sam.muhia@cogvana.co.ke';
+const EMAIL_GENERAL      = 'info@samuhia.co.ke';
+const EMAIL_GENERAL_HREF = 'mailto:info@samuhia.co.ke';
+const EMAIL_GENERAL_ALT      = 'samuhia@gmail.com';
+const EMAIL_GENERAL_ALT_HREF = 'mailto:samuhia@gmail.com';
+const EMAIL_SALES        = 'sales@samuhia.co.ke';
+const EMAIL_SALES_HREF   = 'mailto:sales@samuhia.co.ke';
+const EMAIL_SUPPORT      = 'support@samuhia.co.ke';
+const EMAIL_SUPPORT_HREF = 'mailto:support@samuhia.co.ke';
 
 // ─── Contact row ──────────────────────────────────────────────────────────────
 
@@ -302,9 +302,9 @@ export default function ContactUs({ isOpen, onClose }: Props) {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <LinkCard
               icon="🌐"
-              label="Cogvana"
-              sub="cogvana.co.ke"
-              url="https://cogvana.co.ke"
+              label="Samuhia"
+              sub="samuhia.co.ke"
+              url="https://samuhia.co.ke"
               accent="rgba(0,200,150,.07)"
               border="rgba(0,200,150,.22)"
               color="var(--mint-d)"
@@ -312,8 +312,8 @@ export default function ContactUs({ isOpen, onClose }: Props) {
             <LinkCard
               icon="🏢"
               label="Properties Management"
-              sub="pms.cogvana.co.ke"
-              url="https://pms.cogvana.co.ke"
+              sub="plot.samuhia.co.ke"
+              url="https://plot.samuhia.co.ke"
               accent="rgba(44,111,173,.08)"
               border="rgba(44,111,173,.22)"
               color="var(--blue)"
@@ -330,7 +330,7 @@ export default function ContactUs({ isOpen, onClose }: Props) {
           fontSize: 12, color: 'var(--text-3)',
           lineHeight: 1.6, textAlign: 'center',
         }}>
-          Part of <strong style={{ color: 'var(--text-2)' }}>Cogvana</strong> · Built with care in Kenya 🇰🇪
+          Part of <strong style={{ color: 'var(--text-2)' }}>Samuhia</strong> · Built with care in Kenya 🇰🇪
         </div>
       </div>
     </div>

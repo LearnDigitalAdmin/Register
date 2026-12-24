@@ -41,7 +41,7 @@ import TransferDialog from '../components/TransferDialog';
 import AssignmentManager from '../components/AssignmentManager';
 import ChangeSchoolDialog from '../components/ChangeSchoolDialog';
 // at the top with other imports
-import ContactUs, { ContactButton } from '../components/ContactUs';
+import ContactUs from '../components/ContactUs';
 import AcademicYearPanel from '../components/AcademicYearPanel';
 import StudentImportWizard from '../components/StudentImportWizard';
 import ConflictsPanel from '../components/ConflictsPanel';
@@ -232,159 +232,6 @@ function MessageLogRow({ msg, onResend, onPreview }: {
         <button className="btn-xs btn-xs-gray" onClick={() => onResend(msg)}>Resend</button>
       </td>
     </tr>
-  );
-}
-
-// ─── Mobile Drawer Nav ────────────────────────────────────────────────────────
-// Note: ContactUs is a single shared modal owned by AppDashboard (see `showContact` state
-// there) — the drawer only asks its parent to open it via `onContactUs`, it does not own its
-// own ContactUs instance/state. Keeping a second, unwired copy here would mean the drawer's
-// "Contact" tap does nothing.
-function MobileDrawerNav({
-  panel, setPanel, isAdmin, userProfile, tokens, onTopUp, onSignOut, onContactUs,
-}: {
-  panel: Panel; setPanel: (p: Panel) => void; isAdmin: boolean;
-  userProfile: any; tokens: number; onTopUp: () => void; onSignOut: () => void;
-  onContactUs: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const drawerRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
-
-  useEffect(() => {
-    document.body.style.overflow = open ? 'hidden' : '';
-    return () => { document.body.style.overflow = ''; };
-  }, [open]);
-
-  const navItems: { id: Panel; icon: string; label: string; adminOnly?: boolean }[] = [
-    { id: 'overview',  icon: '🏠', label: 'Overview' },
-    { id: 'register',  icon: '📋', label: 'Register' },
-    { id: 'students',  icon: '👥', label: 'Students' },
-    { id: 'messages',  icon: '💬', label: 'Send SMS' },
-    { id: 'scheduling', icon: '⏰', label: 'Scheduling' },
-    { id: 'logs',      icon: '🗂️', label: 'Msg Logs' },
-    { id: 'reports',   icon: '📊', label: 'Reports' },
-    { id: 'academicYears', icon: '🎓', label: 'Academic Years', adminOnly: true },
-    { id: 'fees', icon: '💳', label: 'School Fees' },
-    { id: 'deskRequests', icon: '🛟', label: 'Desk requests', adminOnly: true },
-    { id: 'settings',  icon: '⚙️', label: 'Settings', adminOnly: true },
-  ];
-
-  const visible = navItems.filter(n => !n.adminOnly || isAdmin);
-
-  const PANEL_LABEL: Record<Panel, string> = {
-    overview: 'Overview', register: "Today's Register", students: 'Students',
-    messages: 'Send SMS', logs: 'Message Logs', reports: 'Reports', settings: 'Settings',
-    academicYears: 'Academic Years', scheduling: 'Scheduling', deskRequests: 'Desk requests', fees: 'School Fees',
-  };
-  const PANEL_ICON: Record<Panel, string> = {
-    overview: '🏠', register: '📋', students: '👥',
-    messages: '💬', logs: '🗂️', reports: '📊', settings: '⚙️',
-    academicYears: '📅', scheduling: '⏰', deskRequests: '🛟', fees: '💳',
-  };
-
-  function navigate(id: Panel) { setPanel(id); setOpen(false); }
-
-  return (
-    <>
-      <div style={{
-        display: 'none', position: 'fixed', bottom: 0, left: 0, right: 0,
-        height: 54, background: 'var(--surface)', borderTop: '1px solid var(--border)',
-        alignItems: 'center', justifyContent: 'space-between', padding: '0 20px 0 16px',
-        zIndex: 190, fontFamily: "'Sora', sans-serif",
-      }} className="mobile-bottom-strip">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ fontSize: 18 }}>{PANEL_ICON[panel]}</span>
-          <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink)' }}>{PANEL_LABEL[panel]}</span>
-        </div>
-        <span style={{ fontSize: 11, color: 'var(--text-3)' }}>☰ for menu</span>
-      </div>
-
-      <button
-        aria-label={open ? 'Close navigation menu' : 'Open navigation menu'}
-        onClick={() => setOpen(o => !o)}
-        style={{
-          display: 'none', position: 'fixed', bottom: 70, right: 18,
-          width: 52, height: 52, borderRadius: '50%', background: 'var(--ink)',
-          border: 'none', cursor: 'pointer',
-          flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-          gap: 5, padding: 14, zIndex: 210,
-          boxShadow: '0 4px 16px rgba(0,0,0,.28)', transition: 'transform .15s',
-        }}
-        className="mobile-fab"
-        onMouseEnter={e => (e.currentTarget.style.transform = 'scale(1.07)')}
-        onMouseLeave={e => (e.currentTarget.style.transform = 'scale(1)')}
-      >
-        <span style={{ display: 'block', width: 20, height: 2, background: '#fff', borderRadius: 2, transition: 'transform .25s, opacity .2s', transform: open ? 'translateY(7px) rotate(45deg)' : 'none' }} />
-        <span style={{ display: 'block', width: 20, height: 2, background: '#fff', borderRadius: 2, transition: 'opacity .2s', opacity: open ? 0 : 1 }} />
-        <span style={{ display: 'block', width: 20, height: 2, background: '#fff', borderRadius: 2, transition: 'transform .25s, opacity .2s', transform: open ? 'translateY(-7px) rotate(-45deg)' : 'none' }} />
-      </button>
-
-      {open && (
-        <div onClick={() => setOpen(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.52)', zIndex: 215, animation: 'fadeIn .2s ease' }} />
-      )}
-
-      <div ref={drawerRef} style={{
-        display: 'none', position: 'fixed', bottom: 0, left: 0, right: 0,
-        background: '#111210', borderRadius: '20px 20px 0 0', zIndex: 220,
-        transform: open ? 'translateY(0)' : 'translateY(100%)',
-        transition: 'transform .32s cubic-bezier(.32,0,.2,1)',
-        paddingBottom: 'env(safe-area-inset-bottom, 12px)',
-        maxHeight: '88vh', overflowY: 'auto',
-      }} className="mobile-drawer">
-        <div style={{ width: 36, height: 4, background: 'rgba(255,255,255,.18)', borderRadius: 2, margin: '12px auto 14px' }} />
-        <div style={{ padding: '0 18px 14px', borderBottom: '1px solid rgba(255,255,255,.09)' }}>
-          <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: .7, textTransform: 'uppercase', color: 'rgba(255,255,255,.38)', marginBottom: 4 }}>
-            {isAdmin ? '🏫 School Admin' : '👩‍🏫 Teacher'}
-          </div>
-          <div style={{ fontSize: 15, fontWeight: 700, color: '#f0ede6' }}>{userProfile.schoolName}</div>
-        </div>
-        <div style={{ padding: '10px 18px 0' }}>
-          <button onClick={() => { onTopUp(); setOpen(false); }} style={{ display: 'flex', alignItems: 'center', gap: 8, background: 'rgba(0,200,150,.12)', border: '1px solid rgba(0,200,150,.25)', borderRadius: 10, padding: '8px 14px', cursor: 'pointer', width: '100%', fontFamily: "'Sora', sans-serif" }}>
-            <span style={{ fontSize: 15 }}>🪙</span>
-            <span style={{ fontSize: 13, fontWeight: 700, color: '#34d9a5' }}>{tokens} tokens</span>
-            <span style={{ fontSize: 11, color: 'rgba(0,200,150,.55)', marginLeft: 'auto' }}>Top up →</span>
-          </button>
-        </div>
-        <div style={{ padding: '14px 18px 6px', fontSize: 9, fontWeight: 700, letterSpacing: .8, textTransform: 'uppercase', color: 'rgba(255,255,255,.28)' }}>Navigation</div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, padding: '0 12px' }}>
-          {visible.map(n => {
-            const active = panel === n.id;
-            return (
-              <button key={n.id} onClick={() => navigate(n.id)} style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '11px 12px', borderRadius: 10, background: active ? 'rgba(0,200,150,.15)' : 'rgba(255,255,255,.04)', border: active ? '1px solid rgba(0,200,150,.3)' : '1px solid rgba(255,255,255,.06)', cursor: 'pointer', fontFamily: "'Sora', sans-serif", fontSize: 13, fontWeight: 600, color: active ? '#34d9a5' : '#c8c4bc', textAlign: 'left', transition: 'background .15s, color .15s' }}>
-                <span style={{ fontSize: 16, flexShrink: 0 }}>{n.icon}</span>
-                {n.label}
-              </button>
-            );
-          })}
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 18px 4px', borderTop: '1px solid rgba(255,255,255,.09)', marginTop: 14 }}>
-          <div>
-            <div style={{ fontSize: 13, fontWeight: 700, color: '#f0ede6', marginBottom: 2 }}>{userProfile.displayName}</div>
-            <div style={{ fontSize: 11, color: 'rgba(255,255,255,.35)' }}>{userProfile.email}</div>
-          </div>
-          <ContactButton onClick={() => { setOpen(false); onContactUs(); }} variant="ghost" />
-          <button onClick={() => { setOpen(false); onSignOut(); }} style={{ fontSize: 12, fontWeight: 600, padding: '7px 14px', border: '1px solid rgba(255,255,255,.18)', borderRadius: 8, background: 'transparent', color: 'rgba(255,255,255,.55)', cursor: 'pointer', fontFamily: "'Sora', sans-serif", transition: 'border-color .15s, color .15s' }}
-            onMouseEnter={e => { e.currentTarget.style.borderColor = 'rgba(255,255,255,.45)'; e.currentTarget.style.color = '#f0ede6'; }}
-            onMouseLeave={e => { e.currentTarget.style.borderColor = 'rgba(255,255,255,.18)'; e.currentTarget.style.color = 'rgba(255,255,255,.55)'; }}
-          >Sign Out</button>
-        </div>
-      </div>
-
-      <style>{`
-        @media (max-width: 768px) {
-          .mobile-bottom-strip { display: flex !important; }
-          .mobile-fab           { display: flex !important; }
-          .mobile-drawer        { display: block !important; }
-          @keyframes fadeIn { from { opacity: 0 } to { opacity: 1 } }
-        }
-      `}</style>
-    </>
   );
 }
 
@@ -986,6 +833,7 @@ export default function AppDashboard() {
         userEmail={userProfile.email}
         roleLabel={isAdmin ? 'School Admin' : 'Teacher'}
         onSignOut={async () => { await logOut(); navigate('/'); }}
+        onContactUs={() => setShowContact(true)}
         classSwitcher={
           <ClassSwitcher
             activeClass={activeClassCode}
@@ -2073,17 +1921,6 @@ export default function AppDashboard() {
         />
       )}
 
-      {/* ── MOBILE DRAWER NAV ─────────────────────────────────────────── */}
-      <MobileDrawerNav
-        panel={panel}
-        setPanel={setPanel}
-        isAdmin={isAdmin}
-        userProfile={userProfile}
-        tokens={tokens}
-        onTopUp={() => setShowTopUp(true)}
-        onSignOut={async () => { await logOut(); navigate('/'); }}
-        onContactUs={() => setShowContact(true)}
-      />
 
       <ContactUs isOpen={showContact} onClose={() => setShowContact(false)} />
 

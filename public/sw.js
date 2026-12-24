@@ -1,5 +1,5 @@
 // Shule Yangu (MyRegister) Service Worker
-// Samuhia Businesses / Cogvana
+// Samuhia Businesses / Samuhia
 // Plain vanilla SW — no Workbox, no build step needed.
 
 const CACHE_VERSION = 'shuleyangu-v2.0.0'; // bump on every deploy that changes cached shell assets; old caches are purged on activate

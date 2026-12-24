@@ -15,6 +15,7 @@ interface Props {
   userEmail: string | null;
   roleLabel: string;
   onSignOut: () => void;
+  onContactUs: () => void;
   classSwitcher: ReactNode;        // rendered inside the "More" sheet (phones have no sidebar)
 }
 
@@ -81,6 +82,9 @@ export default function MobileNav(p: Props) {
                 </button>
               ))}
             </div>
+            <button className="m-out m-help" onClick={() => { setSheet(false); p.onContactUs(); }}>
+              Contact us
+            </button>
             <button className="m-out" onClick={() => { setSheet(false); p.onSignOut(); }}>
               <NavIcon id="signout" className="m-ico" /> Sign out
             </button>
