@@ -6,16 +6,16 @@
  */
 
 import axios from "axios";
-import { defineSecret } from "firebase-functions/params";
+import { bundleSecret } from "./fees/secrets";
 
 // HostPinnacle credentials now come from Secret Manager instead of a committed
 // .env file. Any Cloud Function that (transitively) calls sendHostPinnacleSms
-// must list these four in its own `secrets: [...]` array — see index.ts,
+// must list these four in its own `secrets: [REGISTER_SECRETS_BUNDLE]` array — see index.ts,
 // scheduledMessagesPoller.ts, insufficientTokensRecheck.ts, registerReminders.ts.
-export const HP_SMS_USERID   = defineSecret("HP_SMS_USERID");
-export const HP_SMS_PASSWORD = defineSecret("HP_SMS_PASSWORD");
-export const HP_SMS_APIKEY   = defineSecret("HP_SMS_APIKEY");
-export const HP_SMS_SENDERID = defineSecret("HP_SMS_SENDERID");
+export const HP_SMS_USERID   = bundleSecret("HP_SMS_USERID");
+export const HP_SMS_PASSWORD = bundleSecret("HP_SMS_PASSWORD");
+export const HP_SMS_APIKEY   = bundleSecret("HP_SMS_APIKEY");
+export const HP_SMS_SENDERID = bundleSecret("HP_SMS_SENDERID");
 
 export const SMS_CONFIG = {
   API_URL:    "https://smsportal.hostpinnacle.co.ke/SMSApi/send",

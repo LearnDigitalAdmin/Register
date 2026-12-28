@@ -1,10 +1,10 @@
 import { defineSecret } from "firebase-functions/params";
 
 /**
- * One Secret Manager secret, `REGISTER_SECRETS`, holding every secret the fee functions need as a JSON object:
- *   { "PAYSTACK_SECRET_KEY": "sk_live_..." }
- * Bind REGISTER_SECRETS_BUNDLE on a function and read values with bundleSecret(NAME).value(). Create it once with
- * scripts/setup-fee-secrets.sh. (The older individually-defined secrets keep working; new code uses the bundle.)
+ * The ONE Secret Manager secret, `REGISTER_SECRETS`, holding every secret as a JSON object:
+ *   HP_SMS_USERID, HP_SMS_PASSWORD, HP_SMS_APIKEY, HP_SMS_SENDERID, PAYSTACK_SECRET_KEY, OTP_PEPPER,
+ *   SCHOOLFEE_API_KEY, SCHOOLFEE_API_URL
+ * Bind REGISTER_SECRETS_BUNDLE on every function that needs any of them. Build it with scripts/move-secrets.sh.
  */
 export const REGISTER_SECRETS_BUNDLE = defineSecret("REGISTER_SECRETS");
 

@@ -8,6 +8,8 @@
  * focused steps, with the school-structure step skipped entirely for a joining
  * teacher (they don't set any of that up).
  */
+import PhoneCode from './PhoneCode';
+import { auth } from '../firebase';
 import React, { useState } from 'react';
 import {
   BoardingType, BOARDING_TYPE_LABELS, Curriculum, CURRICULUM_LEVELS, SchoolLevel,
@@ -116,7 +118,6 @@ export default function SignupWizard({ signUp, onSuccess, onSwitchToLogin }: Pro
   function validateStep(i: number): string | null {
     if (i === 0) {
       if (!suName.trim()) return 'Enter your name.';
-      if (!suEmail.trim()) return 'Please provide an email address.';
       if (!isSafaricomPhone(suPhone)) return 'Enter a valid Safaricom phone number (e.g. 0722 123 456) — it\'s used for daily register reminders.';
     }
     if (i === 1) {
@@ -147,10 +148,15 @@ export default function SignupWizard({ signUp, onSuccess, onSwitchToLogin }: Pro
     setStep(s => Math.max(s - 1, 0));
   }
 
-  async function handleSubmit(e: React.FormEvent) {
+  function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (!suEmail.trim()) return;   // phone accounts submit after the SMS code
     if (suPw !== suPw2) { setError('Passwords do not match.'); return; }
     if (suPw.length < 6) { setError('Password must be at least 6 characters.'); return; }
+    createAccount();
+  }
+
+  async function createAccount() {
 
     setError('');
     setLoading(true);
@@ -245,9 +251,9 @@ export default function SignupWizard({ signUp, onSuccess, onSwitchToLogin }: Pro
           </div>
 
           <div className="form-group">
-            <label className="form-label" style={labelStyle}>Email Address</label>
+            <label className="form-label" style={labelStyle}>Email Address (optional: leave blank to use your phone)</label>
             <input className="form-input" style={inputStyle}
-              type="email" placeholder="you@school.ke" value={suEmail} onChange={e => setSuEmail(e.target.value)} required />
+              type="email" placeholder="you@school.ke" value={suEmail} onChange={e => setSuEmail(e.target.value)} />
           </div>
 
           <div className="form-group">
@@ -459,7 +465,14 @@ export default function SignupWizard({ signUp, onSuccess, onSwitchToLogin }: Pro
       )}
 
       {/* ── Final step: Password ─────────────────────────────────────────── */}
-      {isPasswordStep && (
+      {isPasswordStep && !suEmail.trim() && (
+        <>
+          <p style={{ fontSize: 13, color: 'rgba(255,255,255,.6)', marginBottom: 12 }}>We will send a code to {suPhone} to create your account.</p>
+          <PhoneCode phone={suPhone} mode="signup" onVerified={createAccount} />
+          {auth.currentUser?.phoneNumber && <button type="button" className="btn-secondary" disabled={loading} onClick={createAccount}>Retry creating account</button>}
+        </>
+      )}
+      {isPasswordStep && suEmail.trim() && (
         <>
           <div className="form-group">
             <label className="form-label" style={labelStyle}>Password</label>
@@ -487,9 +500,9 @@ export default function SignupWizard({ signUp, onSuccess, onSwitchToLogin }: Pro
             ← Back
           </button>
         )}
-        <button className="btn-primary" type="submit" disabled={loading} style={{ flex: step > 0 ? 2 : 1, justifyContent: 'center', padding: 15, fontSize: 15 }}>
+        {!(isPasswordStep && !suEmail.trim()) && <button className="btn-primary" type="submit" disabled={loading} style={{ flex: step > 0 ? 2 : 1, justifyContent: 'center', padding: 15, fontSize: 15 }}>
           {isPasswordStep ? (loading ? 'Creating account…' : 'Create Free Account →') : 'Continue →'}
-        </button>
+        </button>}
       </div>
 
       <div style={{ marginTop: 20, padding: 14, background: 'rgba(255,255,255,.04)', border: '1px solid rgba(255,255,255,.08)', borderRadius: 10, fontSize: 13, color: 'rgba(255,255,255,.4)', lineHeight: 1.6 }}>

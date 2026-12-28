@@ -115,7 +115,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!schoolId) throw new Error('Find your school before signing up.');
     }
 
-    const cred = await createUserWithEmailAndPassword(auth, email, password);
+    // With an email: email and password. Without: the wizard has already signed this phone in with an SMS code.
+    let cred: { user: User };
+    if (email) {
+      cred = await createUserWithEmailAndPassword(auth, email, password);
+    } else {
+      if (!auth.currentUser?.phoneNumber) throw new Error('Verify your phone number first.');
+      cred = { user: auth.currentUser };
+    }
     await updateProfile(cred.user, { displayName });
 
     if (role === 'schoolAdmin') {
@@ -207,24 +214,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await setDoc(doc(db, 'teacherAssignments', id), assignment);
     }
 
-    if (phone) {
-      const normalised = normalisePhone(phone);
-      await setDoc(doc(db, 'phone_index', normalised), {
-        uid: cred.user.uid, email,
-      });
-    }
-
     setUserProfile(profile);
   }
 
   async function signIn(emailOrPhone: string, password: string) {
-    let email = emailOrPhone;
-    if (!emailOrPhone.includes('@')) {
-      const normalised = normalisePhone(emailOrPhone);
-      const snap = await getDoc(doc(db, 'phone_index', normalised));
-      if (!snap.exists()) throw new Error('No account found for this phone number.');
-      email = snap.data().email;
-    }
+    const email = emailOrPhone;
+    if (!email.includes('@')) throw new Error('For a phone number, use "Sign in with SMS code".');
     await signInWithEmailAndPassword(auth, email, password);
   }
 

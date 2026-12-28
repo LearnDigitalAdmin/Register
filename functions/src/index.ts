@@ -1,9 +1,9 @@
 import { onCall, CallableRequest, HttpsError } from "firebase-functions/https";
-import { defineSecret } from "firebase-functions/params";
+import { REGISTER_SECRETS_BUNDLE, bundleSecret } from "./fees/secrets";
 import * as admin from "firebase-admin";
 import axios from "axios";
 import { planDeskSms, releaseDeskSms, type DeskSmsPlan } from "./deskCommission";
-import { sendHostPinnacleSms, normalizeSmsPhone as sharedNormalizeSmsPhone, sanitizeSmsText as sharedSanitizeSmsText, containsLink as sharedContainsLink, HP_SMS_USERID, HP_SMS_PASSWORD, HP_SMS_APIKEY, HP_SMS_SENDERID } from "./smsSender";
+import { sendHostPinnacleSms, normalizeSmsPhone as sharedNormalizeSmsPhone, sanitizeSmsText as sharedSanitizeSmsText, containsLink as sharedContainsLink } from "./smsSender";
 
 export { registerReminder10am, registerFinaliseUnmarkedNoon } from "./registerReminders";
 export { scanSchoolForConflicts, onStudentWrittenCheckConflicts } from "./conflicts";
@@ -22,7 +22,7 @@ if (!admin.apps.length) {
 const db = admin.firestore();
 
 
-const PAYSTACK_SECRET_KEY = defineSecret('PAYSTACK_SECRET_KEY');
+const PAYSTACK_SECRET_KEY = bundleSecret('PAYSTACK_SECRET_KEY');
 const PAYSTACK_API_BASE = "https://api.paystack.co";
 
 
@@ -46,15 +46,9 @@ interface SendSmsRequest {
   duplicateCheck?: boolean;
   schoolId:        string;
   schoolName:      string;
+  kind?:           "tokenWarning";
 }
  
-interface SendSmsResponse {
-  success:        boolean;
-  message:        string;
-  reference:      string;
-  recipientCount: number;
-  raw?:           unknown;
-}
  
 // ─── Utils ────────────────────────────────────────────────────────────────────
 // normalizeSmsPhone, sanitizeSmsText, containsLink, and sendHostPinnacleSms are now
@@ -69,100 +63,65 @@ export const sendSms = onCall(
     maxInstances:   10,
     region:         "africa-south1",
     cors:           true,
-    secrets:        [HP_SMS_USERID, HP_SMS_PASSWORD, HP_SMS_APIKEY, HP_SMS_SENDERID],
+    secrets:        [REGISTER_SECRETS_BUNDLE],
   },
-  async (request: CallableRequest<SendSmsRequest>): Promise<SendSmsResponse> => {
-    if (!request.auth) {
-      throw new HttpsError("unauthenticated", "User must be authenticated.");
-    }
- 
+  async (request: CallableRequest<SendSmsRequest>) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated.");
     const userId = request.auth.uid;
-    const { phone, message, senderId, duplicateCheck, schoolId, schoolName } = request.data;
- 
-    if (!phone || (Array.isArray(phone) && phone.length === 0) || !message?.trim() || !schoolId) {
-      throw new HttpsError("invalid-argument", "phone, message, and schoolId are required.");
+    const { phone, message, schoolId, schoolName, kind } = request.data;
+
+    const userRef = db.doc(`users/${userId}`);
+    const user = (await userRef.get()).data();
+    if (!user || !schoolId || user.schoolId !== schoolId || user.pendingClass === true || !["schoolAdmin", "teacherAdmin"].includes(user.role)) {
+      throw new HttpsError("permission-denied", "You can only send messages for your own school.");
     }
- 
-    // Normalise to array, deduplicate, then join for HostPinnacle bulk format
-    const rawPhones       = Array.isArray(phone) ? phone : [phone];
-    const normalizedPhones = [...new Set(rawPhones.map(normalizeSmsPhone))];
-    const mobileParam     = normalizedPhones.join(",");
- 
-    const sanitizedMessage = sanitizeSmsText(message);
- 
-    if (!sanitizedMessage) {
-      throw new HttpsError("invalid-argument", "Message is empty after sanitisation.");
+    if (user.role === "schoolAdmin" && (await db.doc(`schools/${schoolId}`).get()).get("adminUid") !== userId) {
+      throw new HttpsError("permission-denied", "You can only send messages for your own school.");
     }
 
-    if (containsLink(sanitizedMessage)) {
-      throw new HttpsError(
-        "invalid-argument",
-        "Links are not allowed in parent messages. Remove any URLs and try again.",
-      );
+    const warning = kind === "tokenWarning";
+    let raw: string[];
+    let text: string;
+    if (warning) {
+      // Free, so fixed wording, to the sender's own number, once a day.
+      const day = db.doc(`smsWarnings/${userId}_${new Date().toISOString().slice(0, 10)}`);
+      await day.create({ at: Date.now() }).catch(() => { throw new HttpsError("resource-exhausted", "Warning already sent today."); });
+      raw = [String(user.phone || "")];
+      text = "Shule Yangu: your register was saved but parents were NOT notified because you are out of SMS tokens. Please top up.";
+    } else {
+      raw = Array.isArray(phone) ? phone : [phone];
+      text = sanitizeSmsText(String(message || ""));
     }
- 
-    const reference = `SMS_${userId}_${Date.now()}`;
-    const logRef    = db.collection("sms-logs").doc(reference);
- 
+
+    const numbers = [...new Set(raw.map((p) => normalizeSmsPhone(String(p || ""))).filter((p) => /^254[17]\d{8}$/.test(p)))];
+    if (!numbers.length || numbers.length > 3000 || !text) throw new HttpsError("invalid-argument", "A valid phone number and message are required.");
+    if (containsLink(text)) throw new HttpsError("invalid-argument", "Links are not allowed in parent messages. Remove any URLs and try again.");
+
+    // Charge first, in a transaction, so parallel sends cannot spend the same tokens. Refunded if the provider refuses.
+    const cost = warning ? 0 : Math.ceil(text.length / 140) * numbers.length;
+    await db.runTransaction(async (tx) => {
+      const balance = (await tx.get(userRef)).get("messageTokens") || 0;
+      if (balance < cost) throw new HttpsError("failed-precondition", `Insufficient tokens. Need ${cost}, available ${balance}.`);
+      if (cost) tx.update(userRef, { messageTokens: balance - cost });
+    });
+
+    const reference = `SMS_${userId}_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+    const logRef = db.collection("sms-logs").doc(reference);
     await logRef.set({
-      reference,
-      userId,
-      schoolId,
-      schoolName:     schoolName || null,
-      phones:         normalizedPhones,
-      recipientCount: normalizedPhones.length,
-      message:        sanitizedMessage,
-      senderId:       senderId || HP_SMS_SENDERID.value(),
-      status:         "pending",
-      createdAt:      admin.firestore.FieldValue.serverTimestamp(),
-      updatedAt:      admin.firestore.FieldValue.serverTimestamp(),
+      reference, userId, schoolId, schoolName: schoolName || null, phones: numbers, recipientCount: numbers.length,
+      message: text, tokensUsed: cost, status: "pending", createdAt: admin.firestore.FieldValue.serverTimestamp(),
     });
- 
-    const result = await sendHostPinnacleSms({
-      mobile:         mobileParam,
-      message:        sanitizedMessage,
-      senderId,
-      duplicateCheck,
-    });
- 
-    await logRef.update({
-      status:    result.success ? "sent" : "failed",
-      raw:       result.raw   ?? null,
-      error:     result.error ?? null,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
- 
+
+    const result = await sendHostPinnacleSms({ mobile: numbers.join(","), message: text });
+    await logRef.update({ status: result.success ? "sent" : "failed", raw: result.raw ?? null, error: result.error ?? null });
     if (!result.success) {
+      if (cost) await userRef.update({ messageTokens: admin.firestore.FieldValue.increment(cost) });
       console.error(`SMS failed [${reference}]:`, result.error);
-      throw new HttpsError("internal", `SMS delivery failed: ${result.error || "Unknown error"}`);
+      throw new HttpsError("internal", "SMS delivery failed. Your tokens were not charged.");
     }
- 
-    console.log(`SMS sent [${reference}] → ${normalizedPhones.length} recipient(s)`);
- 
-    return {
-      success:        true,
-      message:        `SMS sent to ${normalizedPhones.length} recipient(s).`,
-      reference,
-      recipientCount: normalizedPhones.length,
-      raw:            result.raw,
-    };
+    return { success: true, message: `SMS sent to ${numbers.length} recipient(s).`, reference, recipientCount: numbers.length, tokensUsed: cost };
   },
 );
- 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 interface ChargeSmsTopUpRequest {
@@ -190,7 +149,7 @@ export const chargeSmsTopUp = onCall({
   maxInstances: 10,
   region: "africa-south1",
   cors: true,
-  secrets: [PAYSTACK_SECRET_KEY, HP_SMS_USERID, HP_SMS_PASSWORD, HP_SMS_APIKEY, HP_SMS_SENDERID],
+  secrets: [REGISTER_SECRETS_BUNDLE],
 }, async (request: CallableRequest<ChargeSmsTopUpRequest>) => {
   try {
     if (!request.auth) {
@@ -200,7 +159,13 @@ export const chargeSmsTopUp = onCall({
     const userId = request.auth.uid;
     const email = request.auth.token.email || `${userId}@myregister.co.ke`; // fallback to userId;
  
-    const { phone, tokens, tier, schoolId, schoolName } = request.data;
+    const { phone, tokens, schoolId, schoolName } = request.data;
+    if (!Number.isInteger(tokens) || tokens < 1 || tokens > 100000 || typeof schoolId !== "string" || !schoolId) {
+      throw new HttpsError("invalid-argument", "Choose a whole number of tokens.");
+    }
+    // Never trust a client's price tier. Same thresholds as getSmsTier in the app.
+    const enrolled = (await db.collection("students").where("schoolId", "==", schoolId).count().get()).data().count;
+    const tier: "small" | "medium" | "large" = enrolled <= 100 ? "small" : enrolled <= 300 ? "medium" : "large";
  
     // Server-side re-derive amount so the client can't fake a lower price
     const expectedKes = Math.round(tokens * KES_RATE_PER_TOKEN[tier] * 100) / 100;
@@ -326,3 +291,4 @@ export const chargeSmsTopUp = onCall({
 export { addSupportAgent, removeSupportAgent, listSupportAgents } from "./supportAgents";
 export { createDeskRequest, listDeskRequests } from "./deskRequests";
 export { deskdelegate } from "./deskDelegate";
+export { sendPhoneOtp, verifyPhoneOtp } from "./auth/phoneOtp";

@@ -4,6 +4,7 @@ import { useAuth } from '../AuthContext';
 import SignupWizard from '../components/SignupWizard';
 import ContactUs, { ContactButton } from '../components/ContactUs';
 import { useBrand } from '../useBrand';
+import PhoneCode from '../components/PhoneCode';
 
 type Tab = 'login' | 'signup';
 
@@ -15,6 +16,8 @@ export default function AuthPage({ defaultTab = 'login' }: { defaultTab?: Tab })
   const navigate = useNavigate();
   const { signIn, signUp, resetPassword } = useAuth();
   const [forgot, setForgot] = useState(false);
+  const [bySms, setBySms] = useState(false);
+  const [smsPhone, setSmsPhone] = useState('');
   const [resetEmail, setResetEmail] = useState('');
   const [sent, setSent] = useState(false);
   useBrand('shule');
@@ -105,7 +108,7 @@ export default function AuthPage({ defaultTab = 'login' }: { defaultTab?: Tab })
           {/* Tabs */}
           <div style={{ display: 'flex', gap: 4, background: 'rgba(255,255,255,.05)', borderRadius: 10, padding: 4, marginBottom: 32 }}>
             {(['login', 'signup'] as Tab[]).map(t => (
-              <button key={t} onClick={() => { setTab(t); setError(''); setForgot(false); }} style={{ flex: 1, padding: 10, border: 'none', borderRadius: 8, fontFamily: "'Sora',sans-serif", fontSize: 13, fontWeight: 600, cursor: 'pointer', background: tab === t ? 'var(--mint)' : 'transparent', color: tab === t ? 'var(--ink)' : 'rgba(255,255,255,.4)', transition: '.2s' }}>
+              <button key={t} onClick={() => { setTab(t); setError(''); setForgot(false); setBySms(false); }} style={{ flex: 1, padding: 10, border: 'none', borderRadius: 8, fontFamily: "'Sora',sans-serif", fontSize: 13, fontWeight: 600, cursor: 'pointer', background: tab === t ? 'var(--mint)' : 'transparent', color: tab === t ? 'var(--ink)' : 'rgba(255,255,255,.4)', transition: '.2s' }}>
                 {t === 'login' ? 'Sign In' : 'Sign Up'}
               </button>
             ))}
@@ -134,24 +137,32 @@ export default function AuthPage({ defaultTab = 'login' }: { defaultTab?: Tab })
               )}
               <button type="button" onClick={() => { setForgot(false); setError(''); }} style={{ marginTop: 16, width: '100%', background: 'none', border: 0, color: 'var(--mint)', cursor: 'pointer', fontWeight: 600 }}>Back to sign in</button>
             </form>
+          ) : tab === 'login' && bySms ? (
+            <div>
+              <div style={{ fontSize: 22, fontWeight: 800, color: '#fff', marginBottom: 16 }}>Sign in with SMS code</div>
+              <input className="form-input" style={{ marginBottom: 12 }} type="tel" autoComplete="tel" aria-label="Phone number" placeholder="0722 123 456" value={smsPhone} onChange={e => setSmsPhone(e.target.value)} />
+              <PhoneCode phone={smsPhone} mode="login" onVerified={() => navigate('/app')} />
+              <button type="button" onClick={() => setBySms(false)} style={{ width: '100%', background: 'none', border: 0, color: 'var(--mint)', cursor: 'pointer', fontWeight: 600 }}>Use email and password</button>
+            </div>
           ) : tab === 'login' ? (
             <form onSubmit={handleLogin}>
               <div style={{ fontSize: 26, fontWeight: 800, color: '#fff', marginBottom: 8, letterSpacing: -1 }}>Sign in</div>
-              <div style={{ fontSize: 14, color: 'rgba(255,255,255,.4)', marginBottom: 28 }}>Use your email or Kenyan phone number</div>
+              <div style={{ fontSize: 14, color: 'rgba(255,255,255,.4)', marginBottom: 28 }}>Use your email, or an SMS code for your phone</div>
 
               {error && <div className="error-msg">{error}</div>}
 
               <div className="form-group">
-                <label className="form-label" style={{ color: 'rgba(255,255,255,.5)' }}>Email or Phone</label>
+                <label className="form-label" style={{ color: 'rgba(255,255,255,.5)' }}>Email</label>
                 <input className="form-input" style={{ background: 'rgba(255,255,255,.06)', border: '1px solid rgba(255,255,255,.1)', color: '#fff' }}
-                  type="text" placeholder="admin@school.ke or 0722..." value={loginId} onChange={e => setLoginId(e.target.value)} required />
+                  type="text" placeholder="admin@school.ke" value={loginId} onChange={e => setLoginId(e.target.value)} required />
               </div>
               <div className="form-group">
                 <label className="form-label" style={{ color: 'rgba(255,255,255,.5)' }}>Password</label>
                 <input className="form-input" style={{ background: 'rgba(255,255,255,.06)', border: '1px solid rgba(255,255,255,.1)', color: '#fff' }}
                   type="password" placeholder="••••••••" value={loginPw} onChange={e => setLoginPw(e.target.value)} required />
               </div>
-              <div style={{ textAlign: 'right', marginBottom: 8 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
+                <button type="button" onClick={() => { setError(''); setBySms(true); }} style={{ background: 'none', border: 0, padding: '6px 0', color: 'var(--mint)', cursor: 'pointer', fontWeight: 600 }}>Sign in with SMS code</button>
                 <button type="button" onClick={openReset} style={{ background: 'none', border: 0, padding: '6px 0', color: 'var(--mint)', cursor: 'pointer', fontWeight: 600 }}>Forgot password?</button>
               </div>
               <button className="btn-primary" type="submit" disabled={loading} style={{ width: '100%', justifyContent: 'center', padding: 15, fontSize: 15, marginTop: 8 }}>

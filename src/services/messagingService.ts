@@ -7,7 +7,7 @@
  *   {schoolName}: {schoolPhone}
  */
 
-import { addDoc, collection, doc, updateDoc } from 'firebase/firestore';
+import { addDoc, collection, doc } from 'firebase/firestore';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { db } from '../firebase';
 import {
@@ -174,12 +174,13 @@ export async function callSendSmsFunction(payload: {
   schoolId: string;
   schoolName: string;
   type?: string;
-}): Promise<{ success: boolean; reference?: string; error?: string }> {
+  kind?: 'tokenWarning';
+}): Promise<{ success: boolean; reference?: string; error?: string; tokensUsed?: number }> {
   try {
     const functions = getFunctions(undefined, 'africa-south1');
     const sendSms   = httpsCallable<
-      { phone: string | string[]; message: string; schoolId: string; schoolName: string },
-      { success: boolean; reference: string; message: string }
+      { phone: string | string[]; message: string; schoolId: string; schoolName: string; kind?: 'tokenWarning' },
+      { success: boolean; reference: string; message: string; tokensUsed: number }
     >(functions, 'sendSms');
 
     const result = await sendSms({
@@ -187,9 +188,10 @@ export async function callSendSmsFunction(payload: {
       message:    payload.message,
       schoolId:   payload.schoolId,
       schoolName: payload.schoolName,
+      kind:       payload.kind,
     });
 
-    return { success: result.data.success, reference: result.data.reference };
+    return { success: result.data.success, reference: result.data.reference, tokensUsed: result.data.tokensUsed };
   } catch (err: any) {
     const msg = err?.message ?? 'Unknown error';
     console.error('callSendSmsFunction error:', msg);
@@ -235,6 +237,7 @@ export async function sendTokenWarning(params: {
     message:    msg,
     schoolId:   params.schoolId,
     schoolName: params.schoolName,
+    kind:       'tokenWarning',
   });
 }
 
@@ -320,7 +323,7 @@ export async function sendRegisterNotifications(params: {
     };
   }
 
-  let sent = 0, failed = 0;
+  let sent = 0, failed = 0, tokensUsed = 0;
   const BATCH = 5;
 
   for (let i = 0; i < jobs.length; i += BATCH) {
@@ -334,13 +337,8 @@ export async function sendRegisterNotifications(params: {
         }),
       ),
     );
-    results.forEach(r => { if (r.status === 'fulfilled' && r.value.success) sent++; else failed++; });
+    results.forEach(r => { if (r.status === 'fulfilled' && r.value.success) { sent++; tokensUsed += r.value.tokensUsed ?? 0; } else failed++; });
   }
-
-  const tokensUsed = Math.min(totalNeeded, sender.messageTokens);
-  try {
-    await updateDoc(doc(db, 'users', sender.uid), { messageTokens: sender.messageTokens - tokensUsed });
-  } catch (_) {}
 
   const sample = sanitiseSmsText(jobs[0]?.message ?? '');
   await logMessageToFirestore({
@@ -407,13 +405,7 @@ export async function sendBroadcast(params: {
 
   const sent       = result.success ? phones.length : 0;
   const failed     = result.success ? 0 : phones.length;
-  const tokensUsed = result.success ? Math.min(totalTokens, sender.messageTokens) : 0;
-
-  if (tokensUsed > 0) {
-    try {
-      await updateDoc(doc(db, 'users', sender.uid), { messageTokens: sender.messageTokens - tokensUsed });
-    } catch (_) {}
-  }
+  const tokensUsed = result.tokensUsed ?? 0;   // charged by the server
 
   await logMessageToFirestore({
     schoolId: sender.schoolId, sentBy: sender.displayName, type,

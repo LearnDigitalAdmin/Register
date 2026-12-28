@@ -26,25 +26,36 @@ service cloud.firestore {
     function myAssignedClasses() {
       return myProfile().get('assignedClasses', []);
     }
+    // The profile alone is not proof: the school record must name this user as its admin.
     function isSchoolAdminOf(schoolId) {
-      return isSignedIn() && myRole() == 'schoolAdmin' && mySchoolId() == schoolId;
+      return isSignedIn() && myRole() == 'schoolAdmin' && mySchoolId() == schoolId &&
+        get(/databases/$(database)/documents/schools/$(schoolId)).data.adminUid == request.auth.uid;
+    }
+    // A teacher who moved schools has no access until the new admin assigns a class.
+    function isActiveTeacherOf(schoolId) {
+      return isSignedIn() && myRole() == 'teacherAdmin' && mySchoolId() == schoolId && myProfile().get('pendingClass', false) != true;
+    }
+    function changed() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+    function sameSchool() {
+      return request.resource.data.schoolId == resource.data.schoolId;
     }
     function isTeacherOf(schoolId, classCode) {
-      return isSignedIn() && myRole() == 'teacherAdmin' && mySchoolId() == schoolId &&
+      return isActiveTeacherOf(schoolId) &&
         (myAssignedClasses().size() == 0 || classCode in myAssignedClasses());
     }
     // Any signed-in member (admin or teacher) of a school — used where access isn't class-scoped
     // (e.g. messaging, which can target a single class or the whole school).
     function isSchoolMember(schoolId) {
-      return isSchoolAdminOf(schoolId) || (isSignedIn() && myRole() == 'teacherAdmin' && mySchoolId() == schoolId);
+      return isSchoolAdminOf(schoolId) || isActiveTeacherOf(schoolId);
     }
     function hasClassAccess(schoolId, classCode) {
       return isSchoolAdminOf(schoolId) || isTeacherOf(schoolId, classCode);
     }
 
     match /phone_index/{phone} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null;
+      allow read, write: if false;   // retired: exposed emails and could be overwritten
     }
     // Doc id = KNEC code. `resource == null` only when the code has never been
     // registered, so this also rejects a second school trying to claim the same code.
@@ -52,8 +63,10 @@ service cloud.firestore {
       // Public read: a prospective teacher looks a school up by its KNEC code (name, level,
       // boarding type) on the "Find School" step of signup, before they have an account.
       allow read: if true;
-      allow write: if request.auth != null &&
-        (resource == null || resource.data.adminUid == request.auth.uid);
+      allow create: if isSignedIn() && request.resource.data.adminUid == request.auth.uid;
+      allow update: if isSignedIn() && resource.data.adminUid == request.auth.uid &&
+        !changed().hasAny(['adminUid', 'supportAgents', 'id', 'knecCode']);
+      allow delete: if false;
     }
     // One classStructures doc per school (doc id = KNEC code). Only that school's admin may write.
     // NOTE: the `schools/{schoolId}` doc must exist (and have adminUid set to the caller) BEFORE
@@ -69,8 +82,10 @@ service cloud.firestore {
     // Same ordering requirement as classStructures above: `schools/{schoolId}` must exist first.
     match /academicYears/{yearId} {
       allow read: if request.auth != null;
-      allow create, update: if request.auth != null &&
-        get(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)).data.adminUid == request.auth.uid;
+      allow create: if isSchoolAdminOf(request.resource.data.schoolId) ||
+        (isSignedIn() && get(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)).data.adminUid == request.auth.uid);
+      allow update: if sameSchool() &&
+        get(/databases/$(database)/documents/schools/$(resource.data.schoolId)).data.adminUid == request.auth.uid;
       allow delete: if false;
     }
     // Saved column-mapping preset per school for the bulk student importer (doc id = schoolId).
@@ -88,8 +103,8 @@ service cloud.firestore {
       allow create: if hasClassAccess(request.resource.data.schoolId, request.resource.data.classCode);
       // Update: need access via the class the student is currently in OR the class they're
       // moving to, so a transfer/internal-move by an authorised teacher/admin isn't blocked.
-      allow update: if hasClassAccess(resource.data.schoolId, resource.data.classCode) ||
-                       hasClassAccess(request.resource.data.schoolId, request.resource.data.classCode);
+      allow update: if sameSchool() && (hasClassAccess(resource.data.schoolId, resource.data.classCode) ||
+                       hasClassAccess(request.resource.data.schoolId, request.resource.data.classCode));
       allow delete: if false; // never delete a student record — preserves history
     }
     // References a student + academic year rather than being embedded on the student doc,
@@ -97,8 +112,8 @@ service cloud.firestore {
     match /enrolments/{id} {
       allow read: if resource != null && isSchoolMember(resource.data.schoolId);
       allow create: if hasClassAccess(request.resource.data.schoolId, request.resource.data.classCode);
-      allow update: if hasClassAccess(resource.data.schoolId, resource.data.classCode) ||
-                       hasClassAccess(request.resource.data.schoolId, request.resource.data.classCode);
+      allow update: if sameSchool() && (hasClassAccess(resource.data.schoolId, resource.data.classCode) ||
+                       hasClassAccess(request.resource.data.schoolId, request.resource.data.classCode));
       allow delete: if false; // enrolments are closed out (status change), never deleted
     }
     // Dedup/sibling/ghost-student conflicts, flagged by the scanSchoolForConflicts and
@@ -123,13 +138,13 @@ service cloud.firestore {
     match /attendance/{id} {
       allow read:   if hasClassAccess(resource.data.schoolId, resource.data.classCode);
       allow create: if hasClassAccess(request.resource.data.schoolId, request.resource.data.classCode);
-      allow update: if hasClassAccess(resource.data.schoolId, resource.data.classCode);
+      allow update: if sameSchool() && hasClassAccess(resource.data.schoolId, resource.data.classCode);
       allow delete: if false; // attendance history is never deleted, including across transfers
     }
     match /registers/{id} {
       allow read:   if hasClassAccess(resource.data.schoolId, resource.data.classCode);
       allow create: if hasClassAccess(request.resource.data.schoolId, request.resource.data.classCode);
-      allow update: if hasClassAccess(resource.data.schoolId, resource.data.classCode);
+      allow update: if sameSchool() && hasClassAccess(resource.data.schoolId, resource.data.classCode);
       allow delete: if false;
     }
     match /messages/{id} {
@@ -159,6 +174,7 @@ service cloud.firestore {
         (isSignedIn() && myRole() == 'teacherAdmin' && mySchoolId() == request.resource.data.schoolId &&
          request.auth.uid == request.resource.data.teacherUid &&
          request.resource.data.assignedBy == request.auth.uid &&
+         request.resource.data.classCode in myAssignedClasses() &&
          request.resource.data.active == true);
       // Admin can update (re-assign) at their own school. A teacher may ONLY deactivate their
       // own assignment (as part of a self-service school transfer) — never reactivate one,
@@ -191,7 +207,8 @@ service cloud.firestore {
     // by design; only the graduating school's admin can create it, and it's never editable or
     // deletable afterward, since it's a permanent record.
     match /archivedStudents/{id} {
-      allow read: if true;
+      allow get: if true;
+      allow list: if isSignedIn();
       allow create: if request.auth != null &&
         get(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)).data.adminUid == request.auth.uid;
       allow update, delete: if false;
@@ -202,10 +219,28 @@ service cloud.firestore {
     // except a schoolAdmin may also update a teacherAdmin's profile within their own school
     // (needed for assigning/removing classes and teacher transfers).
     match /users/{userId} {
-      allow read: if isSignedIn();
-      allow create: if isOwner(userId);
-      allow update: if isOwner(userId) ||
-        (isSignedIn() && myRole() == 'schoolAdmin' && resource.data.schoolId == mySchoolId());
+      allow read: if isOwner(userId) || (isSignedIn() && resource.data.schoolId == mySchoolId());
+
+      // Role, school and token balance are what everything else trusts, so they are fixed at creation.
+      allow create: if isOwner(userId) && request.resource.data.uid == userId &&
+        ((request.resource.data.role == 'schoolAdmin' &&
+          get(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)).data.adminUid == userId &&
+          request.resource.data.messageTokens <= 50) ||
+         (request.resource.data.role == 'teacherAdmin' &&
+          exists(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)) &&
+          request.resource.data.messageTokens == 0 &&
+          request.resource.data.assignedClasses.size() == 1));
+
+      allow update: if
+        // Own harmless fields.
+        (isOwner(userId) && changed().hasOnly(['lastActiveClass', 'displayName'])) ||
+        // A teacher moving school: lands with no class and no access.
+        (isOwner(userId) && resource.data.role == 'teacherAdmin' &&
+         changed().hasOnly(['schoolId', 'schoolName', 'assignedClasses', 'classCode', 'lastActiveClass', 'pendingClass']) &&
+         request.resource.data.pendingClass == true && request.resource.data.assignedClasses.size() == 0) ||
+        // The school's admin managing its teachers. Never tokens, role or school.
+        (isSchoolAdminOf(resource.data.schoolId) && resource.data.role == 'teacherAdmin' &&
+         changed().hasOnly(['assignedClasses', 'classCode', 'lastActiveClass', 'pendingClass', 'displayName', 'phone']));
       allow delete: if false;
     }
 

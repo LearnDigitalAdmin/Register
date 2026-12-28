@@ -35,6 +35,7 @@ import TermlyReportModal from '../components/TermlyReportModal';
 import WeeklyReportModal from '../components/WeeklyReportModal';
 import ClassSwitcher from '../components/ClassSwitcher';
 import MobileNav from '../components/MobileNav';
+import PhoneCode from '../components/PhoneCode';
 import NavIcon from '../components/NavIcon';
 import { useBrand } from '../useBrand';
 import TransferDialog from '../components/TransferDialog';
@@ -897,6 +898,12 @@ export default function AppDashboard() {
               <button className="btn-primary" onClick={() => setPanel('register')}>📋 Open Today's Register</button>
             </div>
             <div className="page-body">
+              {user && !user.phoneNumber && userProfile.phone && (
+                <div className="card"><div className="card-body">
+                  <p style={{ marginBottom: 8 }}>Verify {userProfile.phone} to sign in with an SMS code.</p>
+                  <PhoneCode phone={userProfile.phone} mode="link" onVerified={async () => { await user.reload(); await refreshProfile(); toast('✅ Phone verified.'); }} />
+                </div></div>
+              )}
               <div className="stats-grid">
                 {[
                   { label: 'Total Students', value: scopedStudents.length, sub: classCode, color: 'var(--ink)' },

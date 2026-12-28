@@ -8,7 +8,7 @@ import axios from "axios";
 import { deskDb as db, requireSchoolAdmin, writeAudit, DESK_COLLECTIONS, isAlreadyExists } from "../deskStore";
 import { connectedAgentCodes } from "../deskAgents";
 import { DESK_TOP_CODE, OutboxSupportItem } from "../deskContract";
-import { HP_SMS_USERID, HP_SMS_PASSWORD, HP_SMS_APIKEY, HP_SMS_SENDERID, sendHostPinnacleSms, normalizeSmsPhone } from "../smsSender";
+import { sendHostPinnacleSms, normalizeSmsPhone } from "../smsSender";
 import { REGISTER_SECRETS_BUNDLE, bundleSecret } from "./secrets";
 import { reservePayCode } from "./payCode";
 import { classesOfLevel, levelOf } from "../shared/classLevels";
@@ -100,9 +100,13 @@ export const listFeeBanks = onCall({ ...OPTS, secrets: [REGISTER_SECRETS_BUNDLE]
  * puts it back to pending, alerts the school's phone and raises a Desk request.
  */
 export const saveSettlementAccount = onCall(
-  { ...OPTS, secrets: [REGISTER_SECRETS_BUNDLE, HP_SMS_USERID, HP_SMS_PASSWORD, HP_SMS_APIKEY, HP_SMS_SENDERID] },
+  { ...OPTS, secrets: [REGISTER_SECRETS_BUNDLE] },
   async (request: Req) => {
     const caller = await requireSchoolAdmin(request.auth);
+    // Changing where fee money is paid needs a fresh sign-in.
+    if (Date.now() / 1000 - Number((request.auth as any)?.token?.auth_time || 0) > 1800) {
+      throw new HttpsError("failed-precondition", "For your security, sign out and sign in again before changing the payout account.");
+    }
     const bankCode = str(request.data?.bankCode, 2, 20, "Bank");
     if (!/^[A-Za-z0-9_-]+$/.test(bankCode)) bad("Choose a bank from the list.");
     const accountNumber = str(request.data?.accountNumber, 4, 20, "Account number").replace(/\s+/g, "");

@@ -1,3 +1,4 @@
+import { REGISTER_SECRETS_BUNDLE } from "./fees/secrets";
 /**
  * `deskdelegate` — the ONE private HTTPS function through which Samuhia Desk runs actions on a MyRegister school.
  *
@@ -26,9 +27,7 @@ import {
 } from "./deskDelegateCore";
 import { deskDb, DESK_COLLECTIONS, isAlreadyExists, SchoolRecord, writeAudit } from "./deskStore";
 import { publishCsv } from "./deskFiles";
-import {
-  containsLink, HP_SMS_APIKEY, HP_SMS_PASSWORD, HP_SMS_SENDERID, HP_SMS_USERID, normalizeSmsPhone, sanitizeSmsText, sendHostPinnacleSms,
-} from "./smsSender";
+import { containsLink, normalizeSmsPhone, sanitizeSmsText, sendHostPinnacleSms } from "./smsSender";
 import { planSchedule, stripUndefined } from "./scheduleManagement";
 import type { ScheduledMessage } from "./scheduleTypes";
 import { resolveRecipients } from "./audienceResolver";
@@ -531,7 +530,7 @@ export async function runDelegateAction(req: DelegateRequest): Promise<DelegateR
 export const deskdelegate = onRequest(
   {
     region: REGION, invoker: "private", cors: false, memory: "512MiB", timeoutSeconds: 540, maxInstances: 3,
-    secrets: [HP_SMS_USERID, HP_SMS_PASSWORD, HP_SMS_APIKEY, HP_SMS_SENDERID],
+    secrets: [REGISTER_SECRETS_BUNDLE],
   },
   async (req, res) => {
     res.set("Cache-Control", "no-store");

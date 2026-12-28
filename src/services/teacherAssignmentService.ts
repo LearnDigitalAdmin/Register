@@ -72,7 +72,7 @@ export async function assignTeacherToClass(params: {
     const current = new Set(profile?.assignedClasses || (profile?.classCode ? [profile.classCode] : []));
     current.add(classCode);
     const assignedClasses = [...current];
-    tx.update(userRef, { assignedClasses, classCode: assignedClasses[0] });
+    tx.update(userRef, { assignedClasses, classCode: assignedClasses[0], pendingClass: false });
   });
 
   return { id, schoolId, teacherUid, teacherName, classCode, assignedAt: now, assignedBy, active: true };
@@ -101,6 +101,7 @@ export async function removeAssignment(params: {
     tx.update(userRef, {
       assignedClasses: remaining,
       classCode: remaining[0] || null,
+      pendingClass: remaining.length === 0,   // an empty class list would otherwise mean the whole school
       ...(profile?.lastActiveClass === classCode ? { lastActiveClass: remaining[0] || null } : {}),
     });
   });
@@ -183,7 +184,7 @@ export async function transferTeacher(params: {
       };
       tx.set(doc(db, 'teacherAssignments', newId), assignment);
     }
-    tx.update(userRef, { assignedClasses: toClasses, classCode: toClasses[0], lastActiveClass: toClasses[0] });
+    tx.update(userRef, { assignedClasses: toClasses, classCode: toClasses[0], lastActiveClass: toClasses[0], pendingClass: false });
 
     // 3. Swap each displaced occupant into the class the transferring teacher just vacated,
     //    so no class and no teacher is left orphaned.
@@ -202,7 +203,7 @@ export async function transferTeacher(params: {
       const remaining = (occupantProfile?.assignedClasses || []).filter(c => c !== s.occupant.classCode);
       remaining.push(s.intoClass);
       tx.update(swapUserRefs[i], {
-        assignedClasses: remaining, classCode: remaining[0], lastActiveClass: s.intoClass,
+        assignedClasses: remaining, classCode: remaining[0], lastActiveClass: s.intoClass, pendingClass: false,
       });
     });
 
@@ -269,6 +270,7 @@ export async function selfTransferSchool(params: {
       assignedClasses: [],
       classCode: null,
       lastActiveClass: null,
+      pendingClass: true,   // no access at the new school until its admin assigns a class
     });
 
     const record: TeacherTransferRecord = {
