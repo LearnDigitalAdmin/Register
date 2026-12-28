@@ -1,0 +1,28 @@
+.fs { display:grid; gap:16px; grid-template-columns:minmax(0,1fr); align-items:start; }
+@media (min-width:980px) { .fs { grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); } .fs-sheet { position:sticky; top:16px; } }
+.fs-panel { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:18px; margin-bottom:12px; }
+.fs-panel h3 { font-size:14px; color:var(--ink); margin-bottom:12px; }
+.fs-seg { display:grid; grid-template-columns:repeat(3,1fr); gap:4px; padding:4px; background:var(--surface-2); border-radius:12px; margin-bottom:12px; }
+.fs-seg button { border:0; background:none; padding:9px; border-radius:9px; font:600 13px 'Sora',sans-serif; color:var(--text-2); cursor:pointer; }
+.fs-seg button[aria-pressed=true] { background:var(--ink); color:#fff; }
+.fs-row { display:grid; grid-template-columns:minmax(0,1fr) 150px 36px; gap:8px; margin-bottom:8px; }
+.fs-row > input, .fs-amount { border:1px solid var(--border); border-radius:10px; background:var(--surface); height:44px; }
+.fs-row > input { padding:0 12px; font:14px 'Sora',sans-serif; color:var(--text); min-width:0; }
+.fs-amount { display:flex; align-items:center; gap:6px; padding:0 10px; }
+.fs-amount span { font-size:11px; color:var(--text-3); }
+.fs-amount input { width:100%; min-width:0; border:0; outline:0; background:none; text-align:right; font:600 14px 'Sora',sans-serif; color:var(--ink); font-variant-numeric:tabular-nums; }
+.fs-row > input:focus, .fs-amount:focus-within { outline:2px solid var(--mint); outline-offset:1px; }
+.fs-x { border:0; background:none; color:var(--text-3); font-size:20px; cursor:pointer; border-radius:8px; }
+.fs-x:hover { color:var(--red); background:#fde8e8; }
+.fs-chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+.fs-chips .chip { background:var(--surface); font-family:inherit; }
+.fs-actions { display:flex; gap:8px; flex-wrap:wrap; }
+.fs-actions button { flex:1; justify-content:center; }
+.fs-hint { font-size:12px; color:var(--text-2); line-height:1.6; margin-top:10px; }
+.fs-sheet { background:var(--surface); border:1px solid var(--border); border-top:6px solid var(--mint); border-radius:var(--radius); padding:20px; box-shadow:var(--shadow); }
+.fs-sheet header { display:flex; justify-content:space-between; gap:8px; margin-bottom:14px; }
+.fs-sheet dl > div { display:flex; justify-content:space-between; gap:12px; padding:9px 0; border-bottom:1px dotted var(--border); font-size:13px; }
+.fs-sheet dd { white-space:nowrap; font-variant-numeric:tabular-nums; }
+.fs-total { display:flex; justify-content:space-between; align-items:baseline; border-top:2px solid var(--ink); margin-top:14px; padding-top:12px; }
+.fs-total b { font-size:22px; color:var(--ink); font-variant-numeric:tabular-nums; }
+@media (max-width:480px) { .fs-row { grid-template-columns:minmax(0,1fr) 120px 32px; } }

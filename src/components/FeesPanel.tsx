@@ -1,10 +1,11 @@
+import StructureTab from './fees/StructureTab';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { previewTable } from '../shared/feeMath';
-import { levelOf, streamsOfLevel } from '../shared/classLevels';
+import { levelOf } from '../shared/classLevels';
 import {
-  Bank, FeeItem, FeePayment, FeeSettings, FeeStructure, StudentAccount, getFeeSettings, listAccounts, listFeeBanks, listPayments, listStructures,
-  publishFees, saveFeeSettings, saveFeeStructure, saveSettlementAccount, saveStudentFeeOverride, requestSettlementOtp, checkSettlementStatus,
-  Branding, adminRequestFeePayment, getBranding, getPaymentStatus, getStudentPhone, removeSchoolLogo, saveSchoolBranding, saveSchoolLogo, sendFeeStructureSms,
+  Bank, FeePayment, FeeSettings, FeeStructure, StudentAccount, getFeeSettings, listAccounts, listFeeBanks, listPayments, listStructures,
+  saveFeeSettings, saveSettlementAccount, saveStudentFeeOverride, requestSettlementOtp, checkSettlementStatus,
+  Branding, adminRequestFeePayment, getBranding, getPaymentStatus, getStudentPhone, removeSchoolLogo, saveSchoolBranding, saveSchoolLogo,
 } from '../services/feesService';
 
 const kes = (minor: number) => `KES ${(minor / 100).toLocaleString('en-KE', { minimumFractionDigits: minor % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
@@ -180,82 +181,6 @@ function SettlementCard({ settings, onSaved, toast }: { settings: FeeSettings; o
             <button className="btn-primary" style={{ flex: 2 }} disabled={busy || !valid || (!!sentTo && code.length !== 6)} onClick={sentTo ? confirm : send}>{busy ? 'Please wait…' : sentTo ? 'Confirm and save' : 'Send code to admin phone'}</button>
           </div>
         </>)}
-      </div>
-    </div>
-  );
-}
-
-// ───────────────────────────────────────────────────────────────────────── Structure
-function StructureTab({ classes, levels, yearLabel, structures, onChanged, toast }: { classes: string[]; levels: string[]; yearLabel: string; structures: FeeStructure[]; onChanged: () => Promise<void>; toast: (m: string) => void }) {
-  // Pick a whole level (every stream) or a single stream. A stream's own structure overrides its level's.
-  const options = useMemo(() => {
-    if (!levels.length) return classes.map(c => ({ value: c, label: c }));
-    const out: { value: string; label: string }[] = [];
-    for (const lv of levels) {
-      const streams = streamsOfLevel(lv, classes, levels);
-      out.push({ value: lv, label: streams.length ? `${lv} (all streams)` : lv });
-      for (const s of streams) out.push({ value: s, label: `   ${s} only` });
-    }
-    return out;
-  }, [classes, levels]);
-  const [term, setTerm] = useState('T1'); const [cls, setCls] = useState(options[0]?.value ?? classes[0] ?? '');
-  const termKey = `${yearLabel}_${term}`;
-  const existing = structures.find(s => s.termKey === termKey && s.classCode === cls);
-  const [rows, setRows] = useState<{ id?: string; name: string; amount: string }[]>([{ name: '', amount: '' }]);
-  const [due, setDue] = useState('');
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    setRows(existing ? existing.items.map(i => ({ id: i.id, name: i.name, amount: String(i.amountMinor / 100) })) : [{ name: 'Tuition', amount: '' }]);
-    setDue(existing ? new Date(existing.dueAt + 3 * 3_600_000).toISOString().slice(0, 10) : '');
-  }, [existing, termKey, cls]);
-  const items = (): FeeItem[] => rows.filter(r => r.name.trim() || r.amount).map((r, i) => ({ id: r.id ?? `i${i + 1}`, name: r.name.trim(), amountMinor: toMinor(r.amount || '0') }));
-  async function save(thenPublish: boolean) {
-    setBusy(true);
-    try {
-      await saveFeeStructure({ termKey, classCode: cls, items: items(), dueDate: due });
-      if (thenPublish) { const r = await publishFees({ termKey, classCode: cls }); toast(`Published to ${r.students} student${r.students === 1 ? '' : 's'}.`); } else toast('Saved. Publish to apply it to students.');
-      await onChanged();
-    } catch (e) { toast(errMsg(e)); }
-    setBusy(false);
-  }
-  async function sms() {
-    if (!window.confirm(`Text the fee structure link to every parent in ${cls}? This uses 3 message tokens per SMS segment, per parent.`)) return;
-    setBusy(true);
-    try { const r = await sendFeeStructureSms({ termKey, classCode: cls }); toast(`Sent to ${r.recipients} parent${r.recipients === 1 ? '' : 's'} (${r.tokens} tokens).`); } catch (e) { toast(errMsg(e)); }
-    setBusy(false);
-  }
-  async function publishAll() {
-    setBusy(true);
-    try { const r = await publishFees({ termKey }); toast(`Published ${r.classes} class${r.classes === 1 ? '' : 'es'} to ${r.students} students.`); await onChanged(); } catch (e) { toast(errMsg(e)); }
-    setBusy(false);
-  }
-  const total = items().reduce((n, i) => n + (Number.isFinite(i.amountMinor) ? i.amountMinor : 0), 0);
-  return (
-    <div className="card">
-      <div className="card-header"><div className="card-title">Fees for {yearLabel}</div>{existing?.publishedAt && <span className="tag tag-mint">Published</span>}</div>
-      <div className="card-body">
-        <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-          <select className="form-select" value={term} onChange={e => setTerm(e.target.value)} style={{ flex: 1 }}>{['T1', 'T2', 'T3'].map(t => <option key={t} value={t}>Term {t.slice(1)}</option>)}</select>
-          <select className="form-select" value={cls} onChange={e => setCls(e.target.value)} style={{ flex: 2 }}>{options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
-        </div>
-        {levels.includes(cls) && streamsOfLevel(cls, classes, levels).length > 0 && <p style={{ fontSize: 11.5, color: 'var(--text-2)', marginBottom: 8 }}>This applies to every stream of {cls}. Save a different structure for one stream to give it its own fees.</p>}
-        {rows.map((r, i) => (
-          <div key={i} style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
-            <input className="form-input" style={{ flex: 2 }} placeholder="Item (e.g. Tuition)" maxLength={60} value={r.name} onChange={e => setRows(rs => rs.map((x, j) => j === i ? { ...x, name: e.target.value } : x))} />
-            <input className="form-input" style={{ flex: 1, minWidth: 0 }} inputMode="decimal" placeholder="KES" value={r.amount} onChange={e => setRows(rs => rs.map((x, j) => j === i ? { ...x, amount: e.target.value.replace(/[^\d.]/g, '') } : x))} />
-            <button className="btn-secondary btn-xs" aria-label="Remove item" onClick={() => setRows(rs => rs.length > 1 ? rs.filter((_, j) => j !== i) : rs)}>✕</button>
-          </div>
-        ))}
-        <button className="chip" onClick={() => setRows(rs => rs.length < 30 ? [...rs, { name: '', amount: '' }] : rs)}>+ Add item</button>
-        <div className="form-group" style={{ marginTop: 14 }}><label className="form-label">Due date</label><input className="form-input" type="date" value={due} onChange={e => setDue(e.target.value)} /></div>
-        <p style={{ fontSize: 13, margin: '4px 0 12px' }}>Total per student: <b>{kes(total)}</b></p>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button className="btn-secondary" style={{ flex: 1 }} disabled={busy || !cls || !due} onClick={() => save(false)}>Save</button>
-          <button className="btn-primary" style={{ flex: 2 }} disabled={busy || !cls || !due} onClick={() => save(true)}>{busy ? 'Working…' : 'Save and publish'}</button>
-        </div>
-        <button className="chip" style={{ marginTop: 10 }} disabled={busy} onClick={publishAll}>Publish every saved class for Term {term.slice(1)}</button>
-        {existing && <button className="chip" style={{ marginTop: 10, marginLeft: 6 }} disabled={busy} onClick={sms}>Text this structure to parents</button>}
-        <p style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 8 }}>Once published, a structure stays live: later edits reach every student in the class, and students who join the class get their fees automatically. Money a parent has paid is never removed.</p>
       </div>
     </div>
   );
