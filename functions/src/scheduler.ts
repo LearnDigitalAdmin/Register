@@ -7,6 +7,7 @@ import { onSchedule } from "firebase-functions/scheduler";
 import * as admin from "firebase-admin";
 import { REGISTER_SECRETS_BUNDLE } from "./fees/secrets";
 import { syncPendingSettlements } from "./fees/settlement";
+import { syncPendingExports } from "./finance/exports";
 import { sendRegisterReminders, finaliseUnmarkedRegisters } from "./registerReminders";
 import { runDueScheduledMessages } from "./scheduledMessagesPoller";
 
@@ -45,6 +46,7 @@ export const registerScheduler = onSchedule(
     // Side by side, so a long reminder run never eats into the time the other jobs have.
     await Promise.all([
       runJob("settlementSync", syncPendingSettlements),
+      runJob("ledgerPayments", syncPendingExports),
       runJob("scheduledMessages", runDueScheduledMessages),
       ...DAILY_JOBS.filter((j) => minutes >= j.from && minutes < j.until)
         .map((j) => runJob(j.name, async () => { if (await claimDaily(j.name, day)) await j.run(); })),

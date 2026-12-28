@@ -1,5 +1,6 @@
 /**
- * Shule Yangu fees: admin-only callables. Every one derives the school from the caller's own profile (requireSchoolAdmin),
+ * Shule Yangu fees. Every callable derives the school from the caller's own profile (school admin, or an approved bursar for
+ * the accounting ones),
  * never from the request, and validates every input on the server. Fee data is written ONLY here (and by PAY when a payment
  * settles); Firestore rules deny all client writes to these collections.
  */
@@ -7,6 +8,8 @@ import { onCall, CallableRequest, HttpsError } from "firebase-functions/https";
 import { deskDb as db, requireSchoolAdmin, writeAudit } from "../deskStore";
 import { reservePayCode } from "./payCode";
 import { classesOfLevel, levelOf } from "../shared/classLevels";
+import { ensureHeads, loadPolicy, logActivity, requireFinance } from "../finance/access";
+import { FeePolicy, findHead } from "../shared/feeBooks";
 import { Charge, CustomItem, Override, StructureItem, TERM_KEY, classKey, desiredCharges, dueAtFromIso, reconcileTerm, validateItems } from "./feeData";
 
 const REGION = "africa-south1";
@@ -63,19 +66,21 @@ export const saveFeeSettings = onCall(OPTS, async (request: Req) => {
 
 // ───────────────────────────────────────────────────────────────────────────────────────── fee structures
 export const saveFeeStructure = onCall({ ...OPTS, memory: "512MiB", timeoutSeconds: 120 }, async (request: Req) => {
-  const caller = await requireSchoolAdmin(request.auth);
+  const caller = await requireFinance(request.auth);
   const termKey = termKeyOf(request.data?.termKey);
   const classCode = await requireClass(caller.schoolId, request.data?.classCode);
   let items: StructureItem[]; let dueAt: number;
   try { items = validateItems(request.data?.items); dueAt = dueAtFromIso(request.data?.dueDate); } catch (e) { return bad((e as Error).message); }
   const id = `${caller.schoolId}_${termKey}_${classKey(classCode)}`;
+  const policy = await ensureHeads(caller.schoolId, items.map(i => i.name));
+  items = items.map(it => { const head = findHead(policy.heads, it); return head ? { ...it, headId: head.id } : it; });
   const now = Date.now();
   const sref = db.collection(C.structures).doc(id);
   const wasPublished = !!((await sref.get()).data() as { publishedAt?: number | null } | undefined)?.publishedAt;
   await sref.set({ schoolId: caller.schoolId, termKey, classCode, items, dueAt, updatedAt: now, updatedBy: caller.uid, publishedAt: wasPublished ? now : null });
   // A structure that is already live stays live: edits reach every student in the class straight away (paid money is never touched).
   if (wasPublished) await publishStructureDoc(caller.schoolId, sref, { schoolId: caller.schoolId, termKey, classCode, items, dueAt }, termKey, now);
-  await writeAudit({ source: "customer", action: "fee_structure_saved", entityCode: caller.schoolId, actorUid: caller.uid, outcome: "ok", details: { termKey, classCode, items: items.length } });
+  await logActivity(caller, "structure_saved", `Saved ${classCode} fees for ${termKey.replace("_", " ")}`, { termKey, classCode, items: items.length });
   return { ok: true, id, live: wasPublished };
 });
 
@@ -83,14 +88,15 @@ export interface StructureDoc { schoolId: string; termKey: string; classCode: st
 export interface StudentDoc { name?: string; admissionNo?: string; classCode?: string; archived?: boolean }
 
 /** Merge one term for one student into their account, in a transaction (PAY credits the same document when a payment settles). */
-export async function applyStudent(schoolId: string, termKey: string, studentId: string, st: StudentDoc, structure: StructureDoc | null, override: Override | undefined, now: number): Promise<void> {
+export async function applyStudent(schoolId: string, termKey: string, studentId: string, st: StudentDoc, structure: StructureDoc | null, override: Override | undefined, now: number, policy?: FeePolicy): Promise<void> {
+  const rules = policy ?? await loadPolicy(schoolId);
   const aref = db.collection(C.accounts).doc(`${schoolId}_${studentId}`);
   const items = structure?.items ?? [];
   const desired = desiredCharges(termKey, items, structure?.dueAt ?? now, override);
   await db.runTransaction(async tx => {
     const snap = await tx.get(aref);
     const acc = (snap.data() ?? {}) as { charges?: Record<string, Charge>; creditMinor?: number; paidMinor?: number };
-    const r = reconcileTerm(acc.charges, termKey, desired, acc.creditMinor ?? 0);
+    const r = reconcileTerm(acc.charges, termKey, desired, acc.creditMinor ?? 0, rules);
     const fields = { schoolId, studentId, studentName: st.name ?? "", admissionNo: st.admissionNo ?? "", classCode: st.classCode ?? "", charges: r.charges, owedMinor: r.owedMinor, creditMinor: r.creditMinor, updatedAt: now };
     if (snap.exists) tx.update(aref, fields); else tx.set(aref, { ...fields, paidMinor: 0 });
   });
@@ -112,15 +118,16 @@ export async function publishStructureDoc(schoolId: string, ref: FirebaseFiresto
   }
   const ovs = roster.length ? await db.getAll(...roster.map(d => db.collection(C.overrides).doc(`${schoolId}_${d.id}`))) : [];
   const ovBy = new Map(ovs.map(o => [o.id, o.data() as Override | undefined]));
+  const policy = await loadPolicy(schoolId);
   for (let i = 0; i < roster.length; i += 10) {
-    await Promise.all(roster.slice(i, i + 10).map(d => applyStudent(schoolId, termKey, d.id, d.data() as StudentDoc, s, ovBy.get(`${schoolId}_${d.id}`), now)));
+    await Promise.all(roster.slice(i, i + 10).map(d => applyStudent(schoolId, termKey, d.id, d.data() as StudentDoc, s, ovBy.get(`${schoolId}_${d.id}`), now, policy)));
   }
   await ref.update({ publishedAt: now, publishedCount: roster.length });
   return roster.length;
 }
 
 export const publishFees = onCall({ ...OPTS, memory: "512MiB", timeoutSeconds: 300 }, async (request: Req) => {
-  const caller = await requireSchoolAdmin(request.auth);
+  const caller = await requireFinance(request.auth);
   const termKey = termKeyOf(request.data?.termKey);
   const only = request.data?.classCode === undefined || request.data?.classCode === null ? null : await requireClass(caller.schoolId, request.data.classCode);
   let q = db.collection(C.structures).where("schoolId", "==", caller.schoolId).where("termKey", "==", termKey);
@@ -130,13 +137,13 @@ export const publishFees = onCall({ ...OPTS, memory: "512MiB", timeoutSeconds: 3
   const now = Date.now();
   let students = 0;
   for (const sd of structures) students += await publishStructureDoc(caller.schoolId, sd.ref, sd.data() as StructureDoc, termKey, now);
-  await writeAudit({ source: "customer", action: "fees_published", entityCode: caller.schoolId, actorUid: caller.uid, outcome: "ok", details: { termKey, classes: structures.length, students } });
+  await logActivity(caller, "fees_published", `Published ${termKey.replace("_", " ")} fees to ${students} students`, { termKey, classes: structures.length, students });
   return { ok: true, classes: structures.length, students };
 });
 
 /** Per-student change: adjust or waive a class item, or add a custom item. Applied to that student's account straight away. */
 export const saveStudentFeeOverride = onCall(OPTS, async (request: Req) => {
-  const caller = await requireSchoolAdmin(request.auth);
+  const caller = await requireFinance(request.auth);
   const termKey = termKeyOf(request.data?.termKey);
   const studentId = str(request.data?.studentId, 3, 64, "Student");
   const stSnap = await db.collection(C.students).doc(studentId).get();
@@ -158,6 +165,7 @@ export const saveStudentFeeOverride = onCall(OPTS, async (request: Req) => {
   } else if (action === "custom_add") {
     const id = `${now.toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`;
     next.custom![id] = { termKey, name: str(request.data?.name, 2, 60, "Name"), amountMinor: money(amount, 100), dueAt: dueAtFromIso(request.data?.dueDate) } satisfies CustomItem;
+    await ensureHeads(caller.schoolId, [next.custom![id].name]);
   } else if (action === "custom_remove") {
     delete next.custom![str(request.data?.customId, 1, 24, "Item")];
   } else bad("Unknown action.");
@@ -168,6 +176,6 @@ export const saveStudentFeeOverride = onCall(OPTS, async (request: Req) => {
     if (snap.exists) { found = snap.data() as StructureDoc; break; }
   }
   await applyStudent(caller.schoolId, termKey, studentId, st, found, next, now);
-  await writeAudit({ source: "customer", action: "fee_override_saved", entityCode: caller.schoolId, actorUid: caller.uid, outcome: "ok", details: { studentId, termKey, action: String(action) } });
+  await logActivity(caller, "override_saved", `${String(action).replace("_", " ")} for ${st.name ?? studentId}, ${termKey.replace("_", " ")}`, { studentId, termKey, action: String(action) });
   return { ok: true };
 });

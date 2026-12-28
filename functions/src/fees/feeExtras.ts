@@ -11,6 +11,7 @@ import { REGISTER_SECRETS_BUNDLE, bundleSecret } from "./secrets";
 import { StructureDoc, StudentDoc, applyStudent } from "./feeCallables";
 import { Override, TERM_KEY } from "./feeData";
 import { levelOf } from "../shared/classLevels";
+import { logActivity, requireFinance } from "../finance/access";
 
 const REGION = "africa-south1";
 const OPTS = { region: REGION, memory: "256MiB" as const, timeoutSeconds: 30, maxInstances: 10 };
@@ -94,26 +95,26 @@ export async function callPay(action: string, body: Record<string, unknown>): Pr
 
 /** The school admin asks a parent to pay: PAY sends an M-PESA prompt to the number given. Amount defaults to the full balance. */
 export const adminRequestFeePayment = onCall({ ...OPTS, secrets: [REGISTER_SECRETS_BUNDLE], timeoutSeconds: 60 }, async (request: Req) => {
-  const caller = await requireSchoolAdmin(request.auth);
+  const caller = await requireFinance(request.auth);
   const studentId = txt(request.data?.studentId, 64, "Student", false);
   const st = (await db.collection("students").doc(studentId).get()).data() as (StudentDoc & { schoolId?: string }) | undefined;
   if (!st || st.schoolId !== caller.schoolId || st.archived) throw new HttpsError("not-found", "Student not found.");
   const amountMinor = request.data?.amountMinor;
   if (amountMinor !== undefined && amountMinor !== null && (typeof amountMinor !== "number" || !Number.isSafeInteger(amountMinor))) bad("Enter a valid amount.");
   const r = await callPay("adminPay", { schoolId: caller.schoolId, studentId, payPhone: txt(request.data?.payPhone, 20, "Phone", false), amountMinor });
-  await writeAudit({ source: "customer", action: "fee_payment_requested", entityCode: caller.schoolId, actorUid: caller.uid, outcome: r.ok ? "ok" : "error", details: { studentId } });
   if (!r.ok) throw new HttpsError("failed-precondition", String(r.message ?? "The payment could not be started."));
+  await logActivity(caller, "payment_requested", `Sent an M-PESA request for ${st.name ?? studentId}`, { studentId });
   return { ok: true, reference: r.reference, displayText: r.displayText, chargeMinor: r.chargeMinor, parentExtraMinor: r.parentExtraMinor };
 });
 
 /** Texts every parent in a class the fee structure as a short link. Costs the school 3 message tokens per SMS segment per parent. */
 export const sendFeeStructureSms = onCall({ ...OPTS, secrets: [REGISTER_SECRETS_BUNDLE], timeoutSeconds: 120, memory: "512MiB" }, async (request: Req) => {
-  const caller = await requireSchoolAdmin(request.auth);
+  const caller = await requireFinance(request.auth);
   const termKey = typeof request.data?.termKey === "string" && TERM_KEY.test(request.data.termKey) ? request.data.termKey : bad("Choose a valid term.");
   const classCode = txt(request.data?.classCode, 40, "Class", false);
   const r = await callPay("adminStructureSms", { schoolId: caller.schoolId, classCode, termKey, requestedBy: caller.uid });
-  await writeAudit({ source: "customer", action: "fee_structure_sms", entityCode: caller.schoolId, actorUid: caller.uid, outcome: r.ok ? "ok" : "error", details: { termKey, classCode } });
   if (!r.ok) throw new HttpsError(r.code === "TOKENS" ? "resource-exhausted" : "failed-precondition", String(r.message ?? "Could not send."));
+  await logActivity(caller, "structure_sms", `Texted ${classCode} fee structure to ${r.recipients} parents`, { termKey, classCode });
   return { ok: true, recipients: r.recipients, tokens: r.tokens };
 });
 

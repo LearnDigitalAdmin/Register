@@ -11,7 +11,7 @@
 
 export const FREE_TOKENS_PER_SCHOOL = 50;
 
-export type SignupRole = 'schoolAdmin' | 'teacherAdmin';
+export type SignupRole = 'schoolAdmin' | 'teacherAdmin' | 'bursar';
 
 /** Tokens a brand-new account of this role starts with. */
 export function signupFreeTokens(role: SignupRole): number {

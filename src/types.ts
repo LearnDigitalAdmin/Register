@@ -1,7 +1,7 @@
 /** `unmarked` is the default state for every student until a teacher actually marks the
  * register (or the noon auto-unmarked job runs) — the app must never assume `present`. */
 export type AttendanceStatus = 'present' | 'absent' | 'late' | 'excused' | 'unmarked';
-export type UserRole = 'schoolAdmin' | 'teacherAdmin';
+export type UserRole = 'schoolAdmin' | 'teacherAdmin' | 'bursar';
 
 export interface UserProfile {
   uid: string;
@@ -11,6 +11,8 @@ export interface UserProfile {
   role: UserRole;
   schoolId: string;
   schoolName: string;
+  /** Bursars only, set by the server: absent while waiting for the admin's approval. */
+  bursarStatus?: 'active' | 'rejected' | 'removed';
   /** @deprecated kept for backward compatibility with existing accounts/queries — use `assignedClasses`.
    * Always kept in sync as assignedClasses[0] (or unset for whole-school teachers). */
   classCode?: string;

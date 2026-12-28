@@ -35,6 +35,22 @@ service cloud.firestore {
     function isActiveTeacherOf(schoolId) {
       return isSignedIn() && myRole() == 'teacherAdmin' && mySchoolId() == schoolId && myProfile().get('pendingClass', false) != true;
     }
+    // A bursar counts only once the admin has approved them: the server alone writes schoolStaff (max 2 bursars).
+    function isBursarOf(schoolId) {
+      return isSignedIn() && myRole() == 'bursar' && mySchoolId() == schoolId &&
+        request.auth.uid in get(/databases/$(database)/documents/schoolStaff/$(schoolId)).data.bursarUids;
+    }
+    function isFinanceOf(schoolId) {
+      return isSchoolAdminOf(schoolId) || isBursarOf(schoolId);
+    }
+    function validTerm(t, year) {
+      return t.keys().hasOnly(['start', 'end']) && t.start.matches(year + '-[0-9]{2}-[0-9]{2}') &&
+        t.end.matches(year + '-[0-9]{2}-[0-9]{2}') && t.start < t.end;
+    }
+    function validTerms(x, year) {
+      return x.keys().hasOnly(['T1', 'T2', 'T3']) && x.keys().size() == 3 &&
+        validTerm(x.T1, year) && validTerm(x.T2, year) && validTerm(x.T3, year) && x.T1.end < x.T2.start && x.T2.end < x.T3.start;
+    }
     function changed() {
       return request.resource.data.diff(resource.data).affectedKeys();
     }
@@ -99,7 +115,7 @@ service cloud.firestore {
       // and admission-number uniqueness has to be checked against the whole school roster, not
       // just one class. What a teacher can actually DO with a student outside their class is
       // still fully locked down below — only reads are broadened.
-      allow read: if resource != null && isSchoolMember(resource.data.schoolId);
+      allow read: if resource != null && (isSchoolMember(resource.data.schoolId) || isBursarOf(resource.data.schoolId));
       allow create: if hasClassAccess(request.resource.data.schoolId, request.resource.data.classCode);
       // Update: need access via the class the student is currently in OR the class they're
       // moving to, so a transfer/internal-move by an authorised teacher/admin isn't blocked.
@@ -219,7 +235,9 @@ service cloud.firestore {
     // except a schoolAdmin may also update a teacherAdmin's profile within their own school
     // (needed for assigning/removing classes and teacher transfers).
     match /users/{userId} {
-      allow read: if isOwner(userId) || (isSignedIn() && resource.data.schoolId == mySchoolId());
+      // An unapproved bursar sees only their own profile.
+      allow read: if isOwner(userId) || (isSignedIn() && resource.data.schoolId == mySchoolId() &&
+        (myRole() != 'bursar' || isBursarOf(mySchoolId())));
 
       // Role, school and token balance are what everything else trusts, so they are fixed at creation.
       allow create: if isOwner(userId) && request.resource.data.uid == userId &&
@@ -229,7 +247,11 @@ service cloud.firestore {
          (request.resource.data.role == 'teacherAdmin' &&
           exists(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)) &&
           request.resource.data.messageTokens == 0 &&
-          request.resource.data.assignedClasses.size() == 1));
+          request.resource.data.assignedClasses.size() == 1) ||
+         (request.resource.data.role == 'bursar' &&
+          exists(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)) &&
+          request.resource.data.messageTokens == 0 &&
+          !request.resource.data.keys().hasAny(['assignedClasses', 'classCode', 'bursarStatus'])));
 
       allow update: if
         // Own harmless fields.
@@ -271,24 +293,24 @@ service cloud.firestore {
     }
     // ── Shule Yangu school fees ──────────────────────────────
     // Money data. Every write comes from a Cloud Function (feeCallables.ts) or from PAY when a payment settles, both via the admin SDK
-    // which bypasses these rules, so clients are READ-ONLY here and only the school's own admin may read. schoolSettlement, settlementOtp, scheduler_state, schoolCodes,
+    // which bypasses these rules, so clients are READ-ONLY here and only the school's own admin and approved bursars may read. schoolSettlement, settlementOtp, scheduler_state, schoolCodes,
     // fee_flags, fee_confirm_attempts, feeNotifications and platform_config have no rule at all: clients can never touch them.
     match /schoolFeeSettings/{schoolId} {
-      allow read: if isSchoolAdminOf(schoolId);
+      allow read: if isFinanceOf(schoolId);
       allow write: if false;
     }
     match /feeStructures/{id} {
-      allow read: if resource != null && isSchoolAdminOf(resource.data.schoolId);
+      allow read: if resource != null && isFinanceOf(resource.data.schoolId);
       allow write: if false;
     }
     match /feeOverrides/{id} {
-      allow read: if resource != null && isSchoolAdminOf(resource.data.schoolId);
+      allow read: if resource != null && isFinanceOf(resource.data.schoolId);
       allow write: if false;
     }
     // Teachers may read the fee accounts of students in THEIR classes (balances and charges, nothing else: no payments, receipts or settings).
     // Teacher queries must include where('classCode','==',...) so Firestore can prove the class is theirs.
     match /studentAccounts/{id} {
-      allow read: if resource != null && hasClassAccess(resource.data.schoolId, resource.data.classCode);
+      allow read: if resource != null && (hasClassAccess(resource.data.schoolId, resource.data.classCode) || isBursarOf(resource.data.schoolId));
       allow write: if false;
     }
     match /schoolBranding/{schoolId} {
@@ -296,12 +318,37 @@ service cloud.firestore {
       allow write: if false;   // saved by saveSchoolBranding; the logo itself (schoolLogos) is server-only
     }
     match /feePayments/{id} {
-      allow read: if resource != null && isSchoolAdminOf(resource.data.schoolId);
+      allow read: if resource != null && isFinanceOf(resource.data.schoolId);
       allow write: if false;
     }
     match /feeReceipts/{id} {
-      allow read: if resource != null && isSchoolAdminOf(resource.data.schoolId);
+      allow read: if resource != null && isFinanceOf(resource.data.schoolId);
       allow write: if false;
+    }
+    match /schoolStaff/{schoolId} {
+      allow read: if isFinanceOf(schoolId);
+      allow write: if false;   // manageBursar only
+    }
+    match /feeHeads/{schoolId} {
+      allow read: if isFinanceOf(schoolId);
+      allow write: if false;   // saveFeePolicy and fee structure saves only
+    }
+    match /ledgerExports/{id} {
+      allow read: if resource != null && isFinanceOf(resource.data.schoolId);
+      allow write: if false;
+    }
+    match /feeActivity/{id} {
+      allow read: if resource != null && isFinanceOf(resource.data.schoolId);
+      allow write: if false;
+    }
+    // Term dates (doc id = `${schoolId}_${year}`). No money moves here, so rules validate and the app writes directly.
+    match /termDates/{id} {
+      allow get: if isFinanceOf(id.split('_')[0]);
+      allow create, update: if isFinanceOf(request.resource.data.schoolId) &&
+        request.resource.data.keys().hasOnly(['schoolId', 'year', 'terms', 'updatedAt']) &&
+        request.resource.data.year is int &&
+        id == request.resource.data.schoolId + '_' + string(request.resource.data.year) &&
+        validTerms(request.resource.data.terms, string(request.resource.data.year));
     }
 
   }

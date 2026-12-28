@@ -3,9 +3,10 @@
  * ever losing a payment. All amounts are integer cents. No Firestore here, so every rule is unit-tested.
  */
 import { allocatePayment } from "./ledger";
+import { FeePolicy, EMPTY_POLICY, stampCharges } from "../shared/feeBooks";
 
-export interface StructureItem { id: string; name: string; amountMinor: number }
-export interface Charge { name: string; termKey: string; amountMinor: number; paidMinor: number; balanceMinor: number; dueAt: number; source: "class" | "student" }
+export interface StructureItem { id: string; name: string; amountMinor: number; headId?: string }
+export interface Charge { name: string; termKey: string; amountMinor: number; paidMinor: number; balanceMinor: number; dueAt: number; source: "class" | "student"; headId?: string; rank?: number; settled?: boolean }
 export interface CustomItem { termKey: string; name: string; amountMinor: number; dueAt: number }
 export interface Override {
   /** `${termKey}|${itemId}` -> amount in cents for THIS student (0 waives the item). */
@@ -41,7 +42,7 @@ export function desiredCharges(termKey: string, items: StructureItem[], classDue
     const amount = adj === undefined ? it.amountMinor : adj;
     if (!Number.isSafeInteger(amount) || amount < 0) continue;
     if (amount === 0) continue; // waived
-    out[chargeId(termKey, it.id)] = { name: it.name, termKey, amountMinor: amount, dueAt: classDueAt, source: adj === undefined ? "class" : "student" };
+    out[chargeId(termKey, it.id)] = { name: it.name, termKey, amountMinor: amount, dueAt: classDueAt, source: adj === undefined ? "class" : "student", ...(it.headId ? { headId: it.headId } : {}) };
   }
   for (const [id, c] of Object.entries(override?.custom ?? {})) {
     if (c.termKey !== termKey || !Number.isSafeInteger(c.amountMinor) || c.amountMinor <= 0) continue;
@@ -59,24 +60,27 @@ export interface Reconciled { charges: Record<string, Charge>; creditMinor: numb
  *  - item no longer wanted: removed if nothing was paid; otherwise kept as a settled record of what was paid
  * Credit is then applied to what is still owed, oldest first. Other terms are never touched.
  */
-export function reconcileTerm(existing: Record<string, Charge> | undefined, termKey: string, desired: Record<string, Omit<Charge, "paidMinor" | "balanceMinor">>, creditMinor = 0): Reconciled {
+export function reconcileTerm(current: Record<string, Charge> | undefined, termKey: string, wanted: Record<string, Omit<Charge, "paidMinor" | "balanceMinor">>, creditMinor = 0, policy: FeePolicy = EMPTY_POLICY): Reconciled {
+  const existing = stampCharges(policy, current ?? {});
+  const desired = stampCharges(policy, wanted);
   const charges: Record<string, Charge> = {};
   let credit = creditMinor;
-  for (const [id, c] of Object.entries(existing ?? {})) {
+  for (const [id, c] of Object.entries(existing)) {
     if (c.termKey !== termKey) { charges[id] = c; continue; }
     const want = desired[id];
     if (!want) {
-      if (c.paidMinor > 0) charges[id] = { ...c, amountMinor: c.paidMinor, balanceMinor: 0 };
+      if (c.paidMinor > 0) charges[id] = { ...c, amountMinor: c.paidMinor, balanceMinor: 0, settled: true };
       continue;
     }
     let paid = c.paidMinor;
     if (paid > want.amountMinor) { credit += paid - want.amountMinor; paid = want.amountMinor; }
-    charges[id] = { ...want, paidMinor: paid, balanceMinor: want.amountMinor - paid };
+    const tag = !want.headId && c.headId ? { headId: c.headId, ...(c.rank === undefined ? {} : { rank: c.rank }) } : {};
+    charges[id] = { ...want, ...tag, paidMinor: paid, balanceMinor: want.amountMinor - paid };
   }
   for (const [id, want] of Object.entries(desired)) if (!charges[id]) charges[id] = { ...want, paidMinor: 0, balanceMinor: want.amountMinor };
 
   if (credit > 0) {
-    const open = Object.entries(charges).map(([id, c]) => ({ id, dueAt: c.dueAt, balanceMinor: c.balanceMinor })).filter(i => i.balanceMinor > 0);
+    const open = Object.entries(charges).map(([id, c]) => ({ id, dueAt: c.dueAt, rank: c.rank, balanceMinor: c.balanceMinor })).filter(i => i.balanceMinor > 0);
     if (open.length) {
       const r = allocatePayment(open, credit);
       for (const a of r.allocations) { charges[a.itemId].paidMinor += a.appliedMinor; charges[a.itemId].balanceMinor = a.remainingMinor; }
@@ -85,6 +89,26 @@ export function reconcileTerm(existing: Record<string, Charge> | undefined, term
   }
   const owedMinor = Object.values(charges).reduce((n, c) => n + Math.max(0, c.balanceMinor), 0);
   return { charges, creditMinor: credit, owedMinor };
+}
+
+/**
+ * Takes a voided payment back off the account. It unwinds the items the receipt names, then unused credit, and finally
+ * (when that money has since been moved onto other items) whatever would have been paid last.
+ */
+export function reversePayment(current: Record<string, Charge>, creditMinor: number, amountMinor: number, allocations: { itemId: string; appliedMinor: number }[]): Reconciled & { creditTakenMinor: number } {
+  const charges: Record<string, Charge> = JSON.parse(JSON.stringify(current));
+  let left = amountMinor;
+  const take = (c: Charge, max: number): void => { const n = Math.min(left, max, c.paidMinor); c.paidMinor -= n; left -= n; };
+  for (const a of allocations) if (charges[a.itemId]) take(charges[a.itemId], a.appliedMinor);
+  const creditTakenMinor = Math.min(creditMinor, left);
+  left -= creditTakenMinor;
+  for (const c of Object.values(charges).sort((a, b) => (b.rank ?? 0) - (a.rank ?? 0) || b.dueAt - a.dueAt)) take(c, left);
+  for (const [id, c] of Object.entries(charges)) {
+    if (c.settled) { if (c.paidMinor === 0) delete charges[id]; else c.amountMinor = c.paidMinor; }
+    if (charges[id]) c.balanceMinor = Math.max(0, c.amountMinor - c.paidMinor);
+  }
+  const owedMinor = Object.values(charges).reduce((n, c) => n + c.balanceMinor, 0);
+  return { charges, creditMinor: creditMinor - creditTakenMinor, creditTakenMinor, owedMinor };
 }
 
 export function dueAtFromIso(iso: unknown): number {

@@ -1,4 +1,4 @@
-import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, orderBy, query, where } from 'firebase/firestore';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import app, { db } from '../firebase';
 
@@ -7,11 +7,11 @@ const call = <I, O>(name: string) => async (data: I): Promise<O> => (await https
 
 export interface SettlementView { status: 'pending' | 'verified' | 'rejected'; bankCode?: string; accountLast4?: string; accountName?: string; holdUntil?: number; changedAt?: number }
 export interface FeeSettings { parentSharePct?: number; payCode?: string; settlementView?: SettlementView }
-export interface FeeItem { id: string; name: string; amountMinor: number }
+export interface FeeItem { id: string; name: string; amountMinor: number; headId?: string }
 export interface FeeStructure { id: string; termKey: string; classCode: string; items: FeeItem[]; dueAt: number; publishedAt: number | null; publishedCount?: number }
-export interface FeeCharge { name: string; termKey: string; amountMinor: number; paidMinor: number; balanceMinor: number; dueAt: number; source: string }
-export interface StudentAccount { id: string; studentId: string; studentName: string; admissionNo: string; classCode: string; charges: Record<string, FeeCharge>; owedMinor: number; creditMinor: number; paidMinor?: number }
-export interface FeePayment { id: string; studentId: string; status: string; feeMinor: number; chargeMinor: number; createdAt: number; receiptNo?: string; payerPhone?: string }
+export interface FeeCharge { name: string; termKey: string; amountMinor: number; paidMinor: number; balanceMinor: number; dueAt: number; source: string; headId?: string; rank?: number }
+export interface StudentAccount { id: string; schoolId: string; studentId: string; studentName: string; admissionNo: string; classCode: string; charges: Record<string, FeeCharge>; owedMinor: number; creditMinor: number; paidMinor?: number }
+export interface FeePayment { id: string; studentId: string; status: string; feeMinor: number; chargeMinor: number; createdAt: number; paidAt?: number; receiptNo?: string; payerPhone?: string; initiatedBy?: string; method?: string; externalRef?: string; recordedBy?: string; recordedByName?: string; voidReason?: string }
 export interface Bank { name: string; code: string; type: string }
 export interface PayoutDetails { bankCode: string; accountNumber: string; accountName: string }
 
@@ -33,12 +33,12 @@ export async function listStructures(schoolId: string): Promise<FeeStructure[]> 
   return s.docs.map(d => ({ id: d.id, ...(d.data() as Omit<FeeStructure, 'id'>) }));
 }
 export async function listAccounts(schoolId: string): Promise<StudentAccount[]> {
-  const s = await getDocs(query(collection(db, 'studentAccounts'), where('schoolId', '==', schoolId), limit(3000)));
+  const s = await getDocs(query(collection(db, 'studentAccounts'), where('schoolId', '==', schoolId), limit(10000)));
   return s.docs.map(d => ({ id: d.id, ...(d.data() as Omit<StudentAccount, 'id'>) }));
 }
 export async function listPayments(schoolId: string): Promise<FeePayment[]> {
-  const s = await getDocs(query(collection(db, 'feePayments'), where('schoolId', '==', schoolId), limit(200)));
-  return s.docs.map(d => ({ id: d.id, ...(d.data() as Omit<FeePayment, 'id'>) })).sort((a, b) => b.createdAt - a.createdAt);
+  const s = await getDocs(query(collection(db, 'feePayments'), where('schoolId', '==', schoolId), orderBy('createdAt', 'desc'), limit(300)));
+  return s.docs.map(d => ({ id: d.id, ...(d.data() as Omit<FeePayment, 'id'>) }));
 }
 
 export interface Branding { displayName?: string; tagline?: string; address?: string; phone?: string; email?: string; accent?: string; footerNote?: string; hasLogo?: boolean }

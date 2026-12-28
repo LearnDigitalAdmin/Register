@@ -21,7 +21,7 @@ import { FREE_TOKENS_PER_SCHOOL } from '../shared/freeTokens';
 
 export interface SignupPayload {
   email: string; phone: string; password: string; displayName: string;
-  role: 'schoolAdmin' | 'teacherAdmin';
+  role: 'schoolAdmin' | 'teacherAdmin' | 'bursar';
   schoolName: string; schoolId?: string; classCode?: string; county: string;
   boardingType?: BoardingType; schoolLevel?: SchoolLevel; knecCode?: string;
   curriculum?: Curriculum; startingClass?: string; graduatingClass?: string;
@@ -51,7 +51,7 @@ export default function SignupWizard({ signUp, onSuccess, onSwitchToLogin }: Pro
   const [suName,  setSuName]  = useState('');
   const [suEmail, setSuEmail] = useState('');
   const [suPhone, setSuPhone] = useState('');
-  const [suRole,  setSuRole]  = useState<'schoolAdmin' | 'teacherAdmin'>('schoolAdmin');
+  const [suRole,  setSuRole]  = useState<'schoolAdmin' | 'teacherAdmin' | 'bursar'>('schoolAdmin');
 
   // Step 2 — school identity
   const [suSchoolName, setSuSchoolName] = useState('');
@@ -126,7 +126,7 @@ export default function SignupWizard({ signUp, onSuccess, onSwitchToLogin }: Pro
         if (!suKnecCode.trim()) return 'Enter your school\'s KNEC code.';
       } else {
         if (!suSchoolNameLocked) return 'Find your school using its KNEC code before continuing.';
-        if (!suClass.trim()) return 'Select your class.';
+        if (suRole === 'teacherAdmin' && !suClass.trim()) return 'Select your class.';
       }
     }
     if (i === 2 && suRole === 'schoolAdmin') {
@@ -174,7 +174,7 @@ export default function SignupWizard({ signUp, onSuccess, onSwitchToLogin }: Pro
         displayName: suName.trim(),
         role: suRole,
         schoolName: suSchoolName.trim(),
-        schoolId: suRole === 'teacherAdmin' ? suSchoolId.trim() : undefined,
+        schoolId: suRole === 'schoolAdmin' ? undefined : suSchoolId.trim(),
         classCode: suRole === 'teacherAdmin' ? suClass.trim() : undefined,
         county: suCounty.trim(),
         boardingType: suRole === 'schoolAdmin' ? suBoardingType : undefined,
@@ -242,9 +242,9 @@ export default function SignupWizard({ signUp, onSuccess, onSwitchToLogin }: Pro
           <div className="form-group">
             <label className="form-label" style={labelStyle}>I am signing up as</label>
             <div style={{ display: 'flex', gap: 8 }}>
-              {(['schoolAdmin', 'teacherAdmin'] as const).map(r => (
+              {(['schoolAdmin', 'teacherAdmin', 'bursar'] as const).map(r => (
                 <button key={r} type="button" onClick={() => setSuRole(r)} style={{ flex: 1, padding: '10px 14px', border: `1.5px solid ${suRole === r ? 'var(--mint)' : 'rgba(255,255,255,.1)'}`, borderRadius: 10, background: suRole === r ? 'rgba(0,200,150,.1)' : 'rgba(255,255,255,.04)', color: suRole === r ? 'var(--mint)' : 'rgba(255,255,255,.5)', fontFamily: "'Sora',sans-serif", fontSize: 13, fontWeight: 600, cursor: 'pointer', textTransform: 'capitalize' }}>
-                  {r === 'schoolAdmin' ? '🏫 School Admin' : '👩‍🏫 Teacher'}
+                  {r === 'schoolAdmin' ? '🏫 School Admin' : r === 'teacherAdmin' ? '👩‍🏫 Teacher' : '💼 Bursar'}
                 </button>
               ))}
             </div>
@@ -315,7 +315,8 @@ export default function SignupWizard({ signUp, onSuccess, onSwitchToLogin }: Pro
               </div>
               {suTeacherClassesError && <div style={{ fontSize: 12, color: 'var(--red, #e84545)', marginTop: 6 }}>{suTeacherClassesError}</div>}
             </div>
-            <div className="form-group">
+            {suRole === 'bursar' && <div style={{ fontSize: 12, color: 'rgba(255,255,255,.45)', marginBottom: 16 }}>Your school admin must approve you before you can see any accounts.</div>}
+            {suRole === 'teacherAdmin' && <div className="form-group">
               <label className="form-label" style={labelStyle}>Your Class</label>
               {suTeacherClasses ? (
                 <select className="form-select" style={selectStyle}
@@ -329,7 +330,7 @@ export default function SignupWizard({ signUp, onSuccess, onSwitchToLogin }: Pro
                 <input className="form-input" style={inputStyle}
                   type="text" placeholder="Grade 7A — or find your school above to pick from a list" value={suClass} onChange={e => setSuClass(e.target.value)} required />
               )}
-            </div>
+            </div>}
             <div className="form-group">
               <label className="form-label" style={labelStyle}>
                 School Name {suSchoolNameLocked && <span style={{ color: 'var(--mint)', fontSize: 11, textTransform: 'none' }}>✓ confirmed</span>}

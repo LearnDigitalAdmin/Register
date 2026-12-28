@@ -34,7 +34,7 @@ interface SignUpParams {
   phone: string;
   password: string;
   displayName: string;
-  role: 'schoolAdmin' | 'teacherAdmin';
+  role: 'schoolAdmin' | 'teacherAdmin' | 'bursar';
   schoolName: string;
   schoolId?: string;         // teacherAdmin joining: the school's KNEC code
   classCode?: string;
@@ -110,7 +110,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!boardingType) throw new Error('Select whether the school is Day or Boarding.');
       if (!schoolLevel) throw new Error('Select the school level.');
       schoolId = normaliseKnecCode(params.knecCode);
-    } else if (role === 'teacherAdmin') {
+    } else if (role === 'teacherAdmin' || role === 'bursar') {
       schoolId = normaliseKnecCode(params.schoolId || '');
       if (!schoolId) throw new Error('Find your school before signing up.');
     }

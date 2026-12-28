@@ -54,7 +54,12 @@ interface SchoolDoc {
 async function requireCaller(uid: string): Promise<{ uid: string; profile: UserDoc }> {
   const snap = await db.collection("users").doc(uid).get();
   if (!snap.exists) throw new HttpsError("failed-precondition", "User profile not found.");
-  return { uid, profile: snap.data() as UserDoc };
+  const profile = snap.data() as UserDoc;
+  // Anything else (a bursar) would fall through to the teacher rules below, where "no class list" means the whole school.
+  if (profile.role !== "schoolAdmin" && profile.role !== "teacherAdmin") {
+    throw new HttpsError("permission-denied", "Your account cannot schedule messages.");
+  }
+  return { uid, profile };
 }
 
 /** Authorization + scope rules for who may schedule what. Mirrors the product rules:

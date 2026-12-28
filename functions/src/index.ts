@@ -292,3 +292,7 @@ export { addSupportAgent, removeSupportAgent, listSupportAgents } from "./suppor
 export { createDeskRequest, listDeskRequests } from "./deskRequests";
 export { deskdelegate } from "./deskDelegate";
 export { sendPhoneOtp, verifyPhoneOtp } from "./auth/phoneOtp";
+export { manageBursar } from "./finance/bursars";
+export { recordManualPayment, sendFeeReceipt, voidFeePayment } from "./finance/payments";
+export { saveFeePolicy } from "./finance/policy";
+export { requestLedgerExport, getLedgerExport } from "./finance/exports";

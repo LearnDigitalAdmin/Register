@@ -7,15 +7,29 @@ import {
   saveFeeSettings, saveSettlementAccount, saveStudentFeeOverride, requestSettlementOtp, checkSettlementStatus,
   Branding, adminRequestFeePayment, getBranding, getPaymentStatus, getStudentPhone, removeSchoolLogo, saveSchoolBranding, saveSchoolLogo,
 } from '../services/feesService';
+import { getFeePolicy, listBursars, type StaffMember } from '../services/financeService';
+import { EMPTY_POLICY, type FeePolicy } from '../shared/feeBooks';
+import ActivityTab from './finance/ActivityTab';
+import BursarsTab from './finance/BursarsTab';
+import LedgersTab from './finance/LedgersTab';
+import PaymentRow from './finance/PaymentRow';
+import PriorityTab from './finance/PriorityTab';
+import ReportsTab from './finance/ReportsTab';
+import StudentPayments from './finance/StudentPayments';
+import type { Viewer } from './finance/util';
 
 const kes = (minor: number) => `KES ${(minor / 100).toLocaleString('en-KE', { minimumFractionDigits: minor % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
 const toMinor = (v: string) => Math.round(Number(v.replace(/,/g, '')) * 100);
 const errMsg = (e: unknown) => (e as { message?: string })?.message?.replace(/^.*?:\s*/, '') || 'Something went wrong. Please try again.';
-type Tab = 'setup' | 'structure' | 'accounts' | 'payments';
+type Tab = 'setup' | 'structure' | 'priority' | 'accounts' | 'payments' | 'reports' | 'ledgers' | 'bursars' | 'activity';
+const TAB_LABEL: Record<Tab, string> = { setup: 'Setup', structure: 'Fee structure', priority: 'Priority', accounts: 'Accounts', payments: 'Payments', reports: 'Reports', ledgers: 'Ledgers', bursars: 'Bursars', activity: 'Activity' };
 type Preset = 'parent' | 'split' | 'school' | null;
 
-export default function FeesPanel({ schoolId, classes, levels, yearLabel, toast }: { schoolId: string; classes: string[]; levels: string[]; yearLabel: string; toast: (m: string) => void }) {
-  const [tab, setTab] = useState<Tab>('setup');
+export default function FeesPanel({ schoolId, viewer, classes, levels, yearLabel, toast }: { schoolId: string; viewer: Viewer; classes: string[]; levels: string[]; yearLabel: string; toast: (m: string) => void }) {
+  const isAdmin = viewer.role === 'schoolAdmin';
+  const [tab, setTab] = useState<Tab>(isAdmin ? 'setup' : 'accounts');
+  const [policy, setPolicy] = useState<FeePolicy>(EMPTY_POLICY);
+  const [bursars, setBursars] = useState<StaffMember[]>([]);
   const [settings, setSettings] = useState<FeeSettings>({});
   const [structures, setStructures] = useState<FeeStructure[]>([]);
   const [accounts, setAccounts] = useState<StudentAccount[]>([]);
@@ -24,12 +38,13 @@ export default function FeesPanel({ schoolId, classes, levels, yearLabel, toast 
 
   const reload = useCallback(async () => {
     try {
-      const [s, st, ac, pm] = await Promise.all([getFeeSettings(schoolId), listStructures(schoolId), listAccounts(schoolId), listPayments(schoolId)]);
-      setSettings(s); setStructures(st); setAccounts(ac); setPayments(pm);
+      const [s, st, ac, pm, pol, bs] = await Promise.all([getFeeSettings(schoolId), listStructures(schoolId), listAccounts(schoolId), listPayments(schoolId), getFeePolicy(schoolId), isAdmin ? listBursars(schoolId) : []]);
+      setSettings(s); setStructures(st); setAccounts(ac); setPayments(pm); setPolicy(pol); setBursars(bs);
     } catch (e) { console.error(e); toast('Could not load fees. Please refresh.'); }
     setLoading(false);
-  }, [schoolId, toast]);
+  }, [schoolId, isAdmin, toast]);
   useEffect(() => { void reload(); }, [reload]);
+  const waiting = bursars.filter(b => !b.bursarStatus).length;
 
   const ready = settings.parentSharePct !== undefined && settings.settlementView?.status === 'verified' && !((settings.settlementView.holdUntil ?? 0) > Date.now());
 
@@ -38,19 +53,25 @@ export default function FeesPanel({ schoolId, classes, levels, yearLabel, toast 
     <div>
       <div className="notice" style={{ marginBottom: 12, borderLeft: `3px solid ${ready ? 'var(--mint)' : 'var(--gold)'}` }}>
         {ready ? <>Fee collection is <b>ON</b>. Parents pay with the school code <b>SY-{settings.payCode}</b>.</>
-          : <>Fee collection is <b>OFF</b>. Finish Setup: {settings.parentSharePct === undefined ? 'choose who pays the transaction cost; ' : ''}{!settings.settlementView ? 'add the school payout account; ' : settings.settlementView.status !== 'verified' ? 'wait for Paystack to verify the payout account; ' : 'the security hold is still running; '}then publish fees.</>}
+          : !isAdmin ? <>Online fee collection is <b>OFF</b> until the school admin finishes Setup. You can still record payments received.</> : <>Fee collection is <b>OFF</b>. Finish Setup: {settings.parentSharePct === undefined ? 'choose who pays the transaction cost; ' : ''}{!settings.settlementView ? 'add the school payout account; ' : settings.settlementView.status !== 'verified' ? 'wait for Paystack to verify the payout account; ' : 'the security hold is still running; '}then publish fees.</>}
       </div>
       <div style={{ display: 'flex', gap: 6, overflowX: 'auto', marginBottom: 12 }}>
-        {(['setup', 'structure', 'accounts', 'payments'] as Tab[]).map(t => (
+        {(Object.keys(TAB_LABEL) as Tab[]).filter(t => isAdmin || (t !== 'setup' && t !== 'bursars')).map(t => (
           <button key={t} className="tab-btn" style={tab === t ? { background: 'var(--ink)', color: '#fff' } : undefined} onClick={() => setTab(t)}>
-            {{ setup: 'Setup', structure: 'Fee structure', accounts: 'Accounts', payments: 'Payments' }[t]}
+            {TAB_LABEL[t]}{t === 'bursars' && waiting > 0 ? ` (${waiting})` : ''}
           </button>
         ))}
       </div>
-      {tab === 'setup' && <SetupTab schoolId={schoolId} settings={settings} onSaved={reload} toast={toast} />}
+      {isAdmin && waiting > 0 && tab !== 'bursars' && <div className="notice" style={{ marginBottom: 12, borderLeft: '3px solid var(--gold)', cursor: 'pointer' }} onClick={() => setTab('bursars')}>A bursar is waiting for your approval. Tap to review.</div>}
+      {tab === 'setup' && isAdmin && <SetupTab schoolId={schoolId} settings={settings} onSaved={reload} toast={toast} />}
       {tab === 'structure' && <StructureTab classes={classes} levels={levels} yearLabel={yearLabel} structures={structures} onChanged={reload} toast={toast} />}
-      {tab === 'accounts' && <AccountsTab accounts={accounts} structures={structures} levels={levels} yearLabel={yearLabel} onChanged={reload} toast={toast} />}
-      {tab === 'payments' && <PaymentsTab payments={payments} accounts={accounts} />}
+      {tab === 'priority' && <PriorityTab policy={policy} structures={structures} onSaved={reload} toast={toast} />}
+      {tab === 'accounts' && <AccountsTab accounts={accounts} structures={structures} levels={levels} yearLabel={yearLabel} viewer={viewer} onChanged={reload} toast={toast} />}
+      {tab === 'payments' && <PaymentsTab payments={payments} accounts={accounts} viewer={viewer} onChanged={reload} toast={toast} />}
+      {tab === 'reports' && <ReportsTab accounts={accounts} policy={policy} levels={levels} yearLabel={yearLabel} />}
+      {tab === 'ledgers' && <LedgersTab schoolId={schoolId} yearLabel={yearLabel} toast={toast} />}
+      {tab === 'bursars' && isAdmin && <BursarsTab bursars={bursars} schoolId={schoolId} onChanged={reload} toast={toast} />}
+      {tab === 'activity' && <ActivityTab schoolId={schoolId} toast={toast} />}
     </div>
   );
 }
@@ -187,7 +208,7 @@ function SettlementCard({ settings, onSaved, toast }: { settings: FeeSettings; o
 }
 
 // ───────────────────────────────────────────────────────────────────────── Accounts
-function AccountsTab({ accounts, structures, levels, yearLabel, onChanged, toast }: { accounts: StudentAccount[]; structures: FeeStructure[]; levels: string[]; yearLabel: string; onChanged: () => Promise<void>; toast: (m: string) => void }) {
+function AccountsTab({ accounts, structures, levels, yearLabel, viewer, onChanged, toast }: { accounts: StudentAccount[]; structures: FeeStructure[]; levels: string[]; yearLabel: string; viewer: Viewer; onChanged: () => Promise<void>; toast: (m: string) => void }) {
   const [q, setQ] = useState(''); const [open, setOpen] = useState<StudentAccount | null>(null);
   const list = useMemo(() => {
     const t = q.trim().toLowerCase();
@@ -208,12 +229,12 @@ function AccountsTab({ accounts, structures, levels, yearLabel, onChanged, toast
           </div>
         ))}
       </div>
-      {open && <AccountModal account={open} structures={structures} levels={levels} yearLabel={yearLabel} onClose={() => setOpen(null)} onChanged={onChanged} toast={toast} />}
+      {open && <AccountModal account={open} structures={structures} levels={levels} yearLabel={yearLabel} viewer={viewer} onClose={() => setOpen(null)} onChanged={onChanged} toast={toast} />}
     </>
   );
 }
 
-function AccountModal({ account, structures, levels, yearLabel, onClose, onChanged, toast }: { account: StudentAccount; structures: FeeStructure[]; levels: string[]; yearLabel: string; onClose: () => void; onChanged: () => Promise<void>; toast: (m: string) => void }) {
+function AccountModal({ account, structures, levels, yearLabel, viewer, onClose, onChanged, toast }: { account: StudentAccount; structures: FeeStructure[]; levels: string[]; yearLabel: string; viewer: Viewer; onClose: () => void; onChanged: () => Promise<void>; toast: (m: string) => void }) {
   const [busy, setBusy] = useState(false);
   const [term, setTerm] = useState('T1');
   const [edit, setEdit] = useState<{ itemId: string; amount: string } | null>(null);
@@ -263,6 +284,7 @@ function AccountModal({ account, structures, levels, yearLabel, onClose, onChang
             {payMsg && <p style={{ fontSize: 12, marginTop: 8 }}>{payMsg}</p>}
           </div>
         )}
+        <StudentPayments account={account} viewer={viewer} onChanged={onChanged} toast={toast} />
         <div className="form-group" style={{ marginTop: 16 }}>
           <label className="form-label">Adjust a class fee for this student</label>
           <select className="form-select" value={term} onChange={e => setTerm(e.target.value)} style={{ marginBottom: 8 }}>{['T1', 'T2', 'T3'].map(t => <option key={t} value={t}>Term {t.slice(1)}</option>)}</select>
@@ -295,19 +317,12 @@ function AccountModal({ account, structures, levels, yearLabel, onClose, onChang
 }
 
 // ───────────────────────────────────────────────────────────────────────── Payments
-function PaymentsTab({ payments, accounts }: { payments: FeePayment[]; accounts: StudentAccount[] }) {
+function PaymentsTab({ payments, accounts, viewer, onChanged, toast }: { payments: FeePayment[]; accounts: StudentAccount[]; viewer: Viewer; onChanged: () => Promise<void>; toast: (m: string) => void }) {
   const byStudent = useMemo(() => new Map(accounts.map(a => [a.studentId, a])), [accounts]);
-  const tag = (s: string) => (s === 'success' ? 'tag-mint' : s === 'pending' || s === 'initiating' ? 'tag-gold' : 'tag-red');
   return (
     <div className="card">
       {payments.length === 0 && <div className="card-body" style={{ fontSize: 13, color: 'var(--text-2)' }}>No payments yet.</div>}
-      {payments.map(p => (
-        <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, padding: '10px 12px', borderBottom: '1px solid var(--border)' }}>
-          <div style={{ minWidth: 0 }}><b style={{ fontSize: 13 }}>{byStudent.get(p.studentId)?.studentName ?? 'Student'}</b>
-            <div style={{ fontSize: 11, color: 'var(--text-3)' }}>{new Date(p.createdAt).toLocaleString('en-KE', { dateStyle: 'medium', timeStyle: 'short' })}{p.receiptNo ? ` · ${p.receiptNo}` : ''}</div></div>
-          <div style={{ textAlign: 'right' }}><b style={{ fontSize: 13 }}>{kes(p.feeMinor)}</b><br /><span className={`tag ${tag(p.status)}`}>{p.status === 'success' ? 'Paid' : p.status === 'rejected_amount' ? 'Needs review' : p.status}</span></div>
-        </div>
-      ))}
+      {payments.map(p => <PaymentRow key={p.id} p={p} title={byStudent.get(p.studentId)?.studentName ?? 'Student'} viewer={viewer} onChanged={onChanged} toast={toast} />)}
     </div>
   );
 }

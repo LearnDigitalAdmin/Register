@@ -1684,7 +1684,7 @@ export default function AppDashboard() {
             <div className="page-header"><div><div className="page-title">School Fees</div><div className="page-sub">Fee structure, balances and payments</div></div></div>
             <div className="page-body">
               {isAdmin
-                ? <FeesPanel schoolId={schoolId} classes={classStructure?.classes ?? []} levels={classStructure?.levels ?? []} yearLabel={activeAcademicYearId.split('_').pop() || String(new Date().getFullYear())} toast={toast} />
+                ? <FeesPanel schoolId={schoolId} viewer={{ uid: userProfile!.uid, role: 'schoolAdmin' }} classes={classStructure?.classes ?? []} levels={classStructure?.levels ?? []} yearLabel={activeAcademicYearId.split('_').pop() || String(new Date().getFullYear())} toast={toast} />
                 : <TeacherFeesView schoolId={schoolId} classes={myAssignedClasses.length ? myAssignedClasses : (classStructure?.classes ?? [])} />}
             </div>
           </>
