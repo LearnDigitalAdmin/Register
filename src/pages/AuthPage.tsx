@@ -13,7 +13,10 @@ export default function AuthPage({ defaultTab = 'login' }: { defaultTab?: Tab })
   const [error, setError] = useState('');
   const [showContact, setShowContact] = useState(false);
   const navigate = useNavigate();
-  const { signIn, signUp } = useAuth();
+  const { signIn, signUp, resetPassword } = useAuth();
+  const [forgot, setForgot] = useState(false);
+  const [resetEmail, setResetEmail] = useState('');
+  const [sent, setSent] = useState(false);
   useBrand('shule');
 
   // Login state
@@ -28,6 +31,27 @@ export default function AuthPage({ defaultTab = 'login' }: { defaultTab?: Tab })
       navigate('/app');
     } catch (err: any) {
       setError(err.message || 'Login failed. Check your credentials.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function openReset() {
+    setError(''); setSent(false); setForgot(true);
+    setResetEmail(loginId.includes('@') ? loginId.trim() : '');
+  }
+
+  async function handleReset(e: React.FormEvent) {
+    e.preventDefault();
+    setError(''); setLoading(true);
+    try {
+      await resetPassword(resetEmail.trim());
+      setSent(true);
+    } catch (err: any) {
+      setError(err?.code === 'auth/network-request-failed' ? 'No internet connection. Try again when you are online.'
+        : err?.code === 'auth/invalid-email' ? 'Enter a valid email address.'
+        : err?.code === 'auth/too-many-requests' ? 'Too many attempts. Wait a few minutes and try again.'
+        : 'Could not send the reset email. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -81,13 +105,36 @@ export default function AuthPage({ defaultTab = 'login' }: { defaultTab?: Tab })
           {/* Tabs */}
           <div style={{ display: 'flex', gap: 4, background: 'rgba(255,255,255,.05)', borderRadius: 10, padding: 4, marginBottom: 32 }}>
             {(['login', 'signup'] as Tab[]).map(t => (
-              <button key={t} onClick={() => { setTab(t); setError(''); }} style={{ flex: 1, padding: 10, border: 'none', borderRadius: 8, fontFamily: "'Sora',sans-serif", fontSize: 13, fontWeight: 600, cursor: 'pointer', background: tab === t ? 'var(--mint)' : 'transparent', color: tab === t ? 'var(--ink)' : 'rgba(255,255,255,.4)', transition: '.2s' }}>
+              <button key={t} onClick={() => { setTab(t); setError(''); setForgot(false); }} style={{ flex: 1, padding: 10, border: 'none', borderRadius: 8, fontFamily: "'Sora',sans-serif", fontSize: 13, fontWeight: 600, cursor: 'pointer', background: tab === t ? 'var(--mint)' : 'transparent', color: tab === t ? 'var(--ink)' : 'rgba(255,255,255,.4)', transition: '.2s' }}>
                 {t === 'login' ? 'Sign In' : 'Sign Up'}
               </button>
             ))}
           </div>
 
-          {tab === 'login' ? (
+          {tab === 'login' && forgot ? (
+            <form onSubmit={handleReset}>
+              <div style={{ fontSize: 22, fontWeight: 800, color: '#fff', marginBottom: 8 }}>Reset password</div>
+              <div style={{ fontSize: 14, color: 'rgba(255,255,255,.5)', marginBottom: 24 }}>Enter the email you signed up with.</div>
+              {error && <div className="error-msg" role="alert">{error}</div>}
+              {sent ? (
+                <p role="status" style={{ color: 'var(--mint)', fontSize: 14, lineHeight: 1.6, marginBottom: 20 }}>
+                  If an account exists for {resetEmail.trim()}, a reset link is on its way. Check your spam folder too.
+                </p>
+              ) : (
+                <>
+                  <div className="form-group">
+                    <label className="form-label" htmlFor="reset-email" style={{ color: 'rgba(255,255,255,.5)' }}>Email</label>
+                    <input id="reset-email" className="form-input" style={{ background: 'rgba(255,255,255,.06)', border: '1px solid rgba(255,255,255,.1)', color: '#fff' }}
+                      type="email" autoComplete="email" placeholder="you@school.ke" value={resetEmail} onChange={e => setResetEmail(e.target.value)} required />
+                  </div>
+                  <button className="btn-primary" type="submit" disabled={loading} style={{ width: '100%', justifyContent: 'center', padding: 14 }}>
+                    {loading ? 'Sending...' : 'Send reset link'}
+                  </button>
+                </>
+              )}
+              <button type="button" onClick={() => { setForgot(false); setError(''); }} style={{ marginTop: 16, width: '100%', background: 'none', border: 0, color: 'var(--mint)', cursor: 'pointer', fontWeight: 600 }}>Back to sign in</button>
+            </form>
+          ) : tab === 'login' ? (
             <form onSubmit={handleLogin}>
               <div style={{ fontSize: 26, fontWeight: 800, color: '#fff', marginBottom: 8, letterSpacing: -1 }}>Sign in</div>
               <div style={{ fontSize: 14, color: 'rgba(255,255,255,.4)', marginBottom: 28 }}>Use your email or Kenyan phone number</div>
@@ -103,6 +150,9 @@ export default function AuthPage({ defaultTab = 'login' }: { defaultTab?: Tab })
                 <label className="form-label" style={{ color: 'rgba(255,255,255,.5)' }}>Password</label>
                 <input className="form-input" style={{ background: 'rgba(255,255,255,.06)', border: '1px solid rgba(255,255,255,.1)', color: '#fff' }}
                   type="password" placeholder="••••••••" value={loginPw} onChange={e => setLoginPw(e.target.value)} required />
+              </div>
+              <div style={{ textAlign: 'right', marginBottom: 8 }}>
+                <button type="button" onClick={openReset} style={{ background: 'none', border: 0, padding: '6px 0', color: 'var(--mint)', cursor: 'pointer', fontWeight: 600 }}>Forgot password?</button>
               </div>
               <button className="btn-primary" type="submit" disabled={loading} style={{ width: '100%', justifyContent: 'center', padding: 15, fontSize: 15, marginTop: 8 }}>
                 {loading ? 'Signing in...' : 'Sign In →'}

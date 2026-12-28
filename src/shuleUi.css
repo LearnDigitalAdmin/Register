@@ -141,6 +141,41 @@ button, [role="button"], .nav-item, .chip { touch-action: manipulation; -webkit-
   .pwa-update { left: 12px !important; right: 12px !important; bottom: calc(var(--m-nav-h) + var(--safe-b) + 12px) !important; transform: none !important; white-space: normal !important; }
 }
 
+/* Phones: the page scrolls, not .main-content, so the sticky page header sits flush under the top bar */
+@media (max-width: 768px) {
+  .main-content { overflow: visible; overflow-x: clip; }
+
+  /* Slightly smaller type */
+  body { font-size: 11.5px; }
+  .page-title { font-size: 13px; }
+  .page-sub, .stat-sub { font-size: 9.5px; }
+  .card-title { font-size: 11.5px; }
+  .stat-value { font-size: 17px; }
+  td { font-size: 11px; }
+  .btn-primary, .btn-secondary, .btn-danger { font-size: 11px; }
+  .notice, .chip, .tab-btn { font-size: 10.5px; }
+  .form-input, .form-select { font-size: 11.5px; }
+
+  /* Go tab and panel */
+  .m-go { color: var(--ink); }
+  .m-go i { display: flex; align-items: center; justify-content: center; width: 42px; height: 28px; border-radius: 10px; background: var(--mint); color: var(--ink); }
+  .m-go em { position: absolute; top: 2px; right: 12px; min-width: 15px; border-radius: 8px; background: var(--red); color: #fff; font: 700 9px/15px system-ui; }
+  .m-sheet { display: flex; flex-direction: column; overflow: hidden; padding: 8px 0 0; max-height: 85dvh; }
+  .m-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 14px 10px; }
+  .m-head { margin: 12px 0 2px; font-size: 10.5px; font-weight: 700; color: var(--text-3); }
+  .m-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 2px; background: none; border: 0; border-bottom: 1px solid var(--border); color: var(--text); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+  .m-row span { flex: 1; min-width: 0; }
+  .m-row small { font-size: 10px; color: var(--text-3); }
+  .m-row:disabled { opacity: .5; }
+  .m-row .m-ico { width: 16px; height: 16px; flex: none; }
+  .m-danger { color: var(--red); }
+  .m-note { padding: 8px 0; font-size: 11px; color: var(--text-3); }
+  .m-pick { width: 100%; margin-bottom: 8px; }
+  .m-find { display: flex; gap: 8px; padding: 10px 12px calc(10px + var(--safe-b)); border-top: 1px solid var(--border); }
+  .m-find input { flex: 1; min-width: 0; padding: 10px 12px; border: 0; border-radius: 10px; background: var(--surface-2); color: var(--text); font: inherit; font-size: 16px; }
+  .m-find button { background: none; border: 0; color: var(--text-2); font: inherit; }
+}
+
 /* iOS Safari zooms any focused field under 16px — keep inputs at 16px there only */
 @supports (-webkit-touch-callout: none) {
   @media (max-width: 768px) { .form-input, .form-select, .search-bar input, textarea, select { font-size: 16px; } }

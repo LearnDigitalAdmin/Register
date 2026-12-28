@@ -834,6 +834,8 @@ export default function AppDashboard() {
         roleLabel={isAdmin ? 'School Admin' : 'Teacher'}
         onSignOut={async () => { await logOut(); navigate('/'); }}
         onContactUs={() => setShowContact(true)}
+        students={students}
+        onStudent={setSearchQ}
         classSwitcher={
           <ClassSwitcher
             activeClass={activeClassCode}

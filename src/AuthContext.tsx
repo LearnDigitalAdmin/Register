@@ -3,6 +3,7 @@ import type { User } from 'firebase/auth';
 import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
+  sendPasswordResetEmail,
   signOut,
   onAuthStateChanged,
   updateProfile,
@@ -21,6 +22,7 @@ interface AuthContextType {
   loading: boolean;
   signUp: (params: SignUpParams) => Promise<void>;
   signIn: (emailOrPhone: string, password: string) => Promise<void>;
+  resetPassword: (email: string) => Promise<void>;
   logOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
 }
@@ -226,6 +228,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await signInWithEmailAndPassword(auth, email, password);
   }
 
+  async function resetPassword(email: string) {
+    try {
+      await sendPasswordResetEmail(auth, email);
+    } catch (err: any) {
+      // Never reveal whether an address has an account.
+      if (err?.code !== 'auth/user-not-found') throw err;
+    }
+  }
+
   async function logOut() {
     await signOut(auth);
     setUserProfile(null);
@@ -239,7 +250,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, userProfile, loading, signUp, signIn, logOut, refreshProfile }}>
+    <AuthContext.Provider value={{ user, userProfile, loading, signUp, signIn, resetPassword, logOut, refreshProfile }}>
       {children}
     </AuthContext.Provider>
   );

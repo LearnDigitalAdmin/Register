@@ -16,7 +16,7 @@ const WA_NUM      = '+254791286165';
 
 const EMAIL_GENERAL      = 'info@samuhia.co.ke';
 const EMAIL_GENERAL_HREF = 'mailto:info@samuhia.co.ke';
-const EMAIL_GENERAL_ALT      = 'samuhia@gmail.com';
+const EMAIL_GENERAL_ALT      = 'samuhiagroup@gmail.com';
 const EMAIL_GENERAL_ALT_HREF = 'mailto:samuhia@gmail.com';
 const EMAIL_SALES        = 'sales@samuhia.co.ke';
 const EMAIL_SALES_HREF   = 'mailto:sales@samuhia.co.ke';
