@@ -1,5 +1,3 @@
-import { REGISTER_SECRETS_BUNDLE } from "./fees/secrets";
-import { onSchedule } from "firebase-functions/scheduler";
 import * as admin from "firebase-admin";
 import { ScheduledMessage, calcScheduleOccurrenceTokenCost } from "./scheduleTypes";
 import { isDateBlockedForSchool, BoardingType } from "./kenyanHolidays";
@@ -219,25 +217,22 @@ async function finaliseSchedule(
   });
 }
 
-export const scheduledMessagesPoller = onSchedule(
-  { schedule: "every 10 minutes", timeZone: "Africa/Nairobi", region: "europe-west1", memory: "256MiB", timeoutSeconds: 300, secrets: [REGISTER_SECRETS_BUNDLE] },
-  async () => {
-    const nowIso = new Date().toISOString();
-    const dueSnap = await db.collection("scheduledMessages")
-      .where("status", "==", "active")
-      .where("nextRunAt", "<=", nowIso)
-      .limit(200) // safety cap per poll cycle — remaining due schedules pick up next cycle 10 min later
-      .get();
+export async function runDueScheduledMessages(): Promise<void> {
+  const nowIso = new Date().toISOString();
+  const dueSnap = await db.collection("scheduledMessages")
+    .where("status", "==", "active")
+    .where("nextRunAt", "<=", nowIso)
+    .limit(200) // safety cap per poll cycle — remaining due schedules pick up next cycle 10 min later
+    .get();
 
-    let processed = 0;
-    for (const doc of dueSnap.docs) {
-      try {
-        await processSchedule(doc);
-        processed++;
-      } catch (err: any) {
-        console.error(`scheduledMessagesPoller: failed processing ${doc.id}:`, err?.message || err);
-      }
+  let processed = 0;
+  for (const doc of dueSnap.docs) {
+    try {
+      await processSchedule(doc);
+      processed++;
+    } catch (err: any) {
+      console.error(`scheduledMessages: failed processing ${doc.id}:`, err?.message || err);
     }
-    console.log(`scheduledMessagesPoller: processed ${processed}/${dueSnap.size} due schedule(s).`);
-  },
-);
+  }
+  console.log(`scheduledMessages: processed ${processed}/${dueSnap.size} due schedule(s).`);
+}

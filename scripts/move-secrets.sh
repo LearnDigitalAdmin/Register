@@ -5,7 +5,7 @@
 set -euo pipefail
 PROJECT="my-register-728ff"
 NAMES="HP_SMS_USERID HP_SMS_PASSWORD HP_SMS_APIKEY HP_SMS_SENDERID PAYSTACK_SECRET_KEY OTP_PEPPER"
-FUNCTIONS="registerReminder10am scheduledMessagesPoller recheckInsufficientSchedulesOnTopUp listFeeBanks saveSettlementAccount adminRequestFeePayment sendFeeStructureSms sendSms chargeSmsTopUp deskdelegate sendPhoneOtp verifyPhoneOtp"
+FUNCTIONS="registerScheduler requestSettlementOtp checkSettlementStatus recheckInsufficientSchedulesOnTopUp listFeeBanks saveSettlementAccount adminRequestFeePayment sendFeeStructureSms sendSms chargeSmsTopUp deskdelegate sendPhoneOtp verifyPhoneOtp"
 umask 077
 TMP=".secrets-tmp.$$"; ERR=".secrets-err.$$"
 trap 'rm -f "$TMP" "$ERR"' EXIT

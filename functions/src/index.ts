@@ -5,13 +5,13 @@ import axios from "axios";
 import { planDeskSms, releaseDeskSms, type DeskSmsPlan } from "./deskCommission";
 import { sendHostPinnacleSms, normalizeSmsPhone as sharedNormalizeSmsPhone, sanitizeSmsText as sharedSanitizeSmsText, containsLink as sharedContainsLink } from "./smsSender";
 
-export { registerReminder10am, registerFinaliseUnmarkedNoon } from "./registerReminders";
+export { registerScheduler } from "./scheduler";
 export { scanSchoolForConflicts, onStudentWrittenCheckConflicts } from "./conflicts";
-export { scheduledMessagesPoller } from "./scheduledMessagesPoller";
 export { createScheduledMessage, editScheduledMessage, stopScheduledMessage, rescheduleCompletedMessage, deleteScheduledMessage, resetSchedulesForNewAcademicYear } from "./scheduleManagement";
 export { allocateTokensToTeachers } from "./tokenAllocation";
 export { recheckInsufficientSchedulesOnTopUp } from "./insufficientTokensRecheck";
-export { saveFeeSettings, listFeeBanks, saveSettlementAccount, reviewSettlement, saveFeeStructure, publishFees, saveStudentFeeOverride } from "./fees/feeCallables";
+export { saveFeeSettings, saveFeeStructure, publishFees, saveStudentFeeOverride } from "./fees/feeCallables";
+export { listFeeBanks, requestSettlementOtp, saveSettlementAccount, checkSettlementStatus } from "./fees/settlement";
 export { saveSchoolBranding, saveSchoolLogo, removeSchoolLogo, adminRequestFeePayment, sendFeeStructureSms, autoApplyFees } from "./fees/feeExtras";
 
 if (!admin.apps.length) {

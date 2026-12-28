@@ -65,7 +65,7 @@ service cloud.firestore {
       allow read: if true;
       allow create: if isSignedIn() && request.resource.data.adminUid == request.auth.uid;
       allow update: if isSignedIn() && resource.data.adminUid == request.auth.uid &&
-        !changed().hasAny(['adminUid', 'supportAgents', 'id', 'knecCode']);
+        !changed().hasAny(['adminUid', 'supportAgents', 'id', 'knecCode', 'adminPhone']);  // adminPhone receives payout-account codes
       allow delete: if false;
     }
     // One classStructures doc per school (doc id = KNEC code). Only that school's admin may write.
@@ -271,7 +271,7 @@ service cloud.firestore {
     }
     // ── Shule Yangu school fees ──────────────────────────────
     // Money data. Every write comes from a Cloud Function (feeCallables.ts) or from PAY when a payment settles, both via the admin SDK
-    // which bypasses these rules, so clients are READ-ONLY here and only the school's own admin may read. schoolSettlement, schoolCodes,
+    // which bypasses these rules, so clients are READ-ONLY here and only the school's own admin may read. schoolSettlement, settlementOtp, scheduler_state, schoolCodes,
     // fee_flags, fee_confirm_attempts, feeNotifications and platform_config have no rule at all: clients can never touch them.
     match /schoolFeeSettings/{schoolId} {
       allow read: if isSchoolAdminOf(schoolId);

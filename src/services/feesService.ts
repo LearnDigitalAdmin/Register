@@ -13,10 +13,13 @@ export interface FeeCharge { name: string; termKey: string; amountMinor: number;
 export interface StudentAccount { id: string; studentId: string; studentName: string; admissionNo: string; classCode: string; charges: Record<string, FeeCharge>; owedMinor: number; creditMinor: number; paidMinor?: number }
 export interface FeePayment { id: string; studentId: string; status: string; feeMinor: number; chargeMinor: number; createdAt: number; receiptNo?: string; payerPhone?: string }
 export interface Bank { name: string; code: string; type: string }
+export interface PayoutDetails { bankCode: string; accountNumber: string; accountName: string }
 
 export const saveFeeSettings = call<{ parentSharePct: number }, { ok: true; payCode: string }>('saveFeeSettings');
 export const listFeeBanks = call<Record<string, never>, { banks: Bank[] }>('listFeeBanks');
-export const saveSettlementAccount = call<{ bankCode: string; accountNumber: string; accountName: string }, { ok: true; status: string; holdUntil: number }>('saveSettlementAccount');
+export const requestSettlementOtp = call<PayoutDetails, { ok: true; sentTo: string }>('requestSettlementOtp');
+export const saveSettlementAccount = call<PayoutDetails & { code: string }, { ok: true; status: string }>('saveSettlementAccount');
+export const checkSettlementStatus = call<Record<string, never>, { ok: true; status: SettlementView['status'] }>('checkSettlementStatus');
 export const saveFeeStructure = call<{ termKey: string; classCode: string; items: FeeItem[]; dueDate: string }, { ok: true }>('saveFeeStructure');
 export const publishFees = call<{ termKey: string; classCode?: string }, { ok: true; classes: number; students: number }>('publishFees');
 export const saveStudentFeeOverride = call<Record<string, unknown>, { ok: true }>('saveStudentFeeOverride');

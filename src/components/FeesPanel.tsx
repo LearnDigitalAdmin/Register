@@ -3,7 +3,7 @@ import { previewTable } from '../shared/feeMath';
 import { levelOf, streamsOfLevel } from '../shared/classLevels';
 import {
   Bank, FeeItem, FeePayment, FeeSettings, FeeStructure, StudentAccount, getFeeSettings, listAccounts, listFeeBanks, listPayments, listStructures,
-  publishFees, saveFeeSettings, saveFeeStructure, saveSettlementAccount, saveStudentFeeOverride,
+  publishFees, saveFeeSettings, saveFeeStructure, saveSettlementAccount, saveStudentFeeOverride, requestSettlementOtp, checkSettlementStatus,
   Branding, adminRequestFeePayment, getBranding, getPaymentStatus, getStudentPhone, removeSchoolLogo, saveSchoolBranding, saveSchoolLogo, sendFeeStructureSms,
 } from '../services/feesService';
 
@@ -37,7 +37,7 @@ export default function FeesPanel({ schoolId, classes, levels, yearLabel, toast 
     <div>
       <div className="notice" style={{ marginBottom: 12, borderLeft: `3px solid ${ready ? 'var(--mint)' : 'var(--gold)'}` }}>
         {ready ? <>Fee collection is <b>ON</b>. Parents pay with the school code <b>SY-{settings.payCode}</b>.</>
-          : <>Fee collection is <b>OFF</b>. Finish Setup: {settings.parentSharePct === undefined ? 'choose who pays the transaction cost; ' : ''}{!settings.settlementView ? 'add the school payout account; ' : settings.settlementView.status !== 'verified' ? 'wait for Desk to verify the payout account; ' : 'the 24-hour security hold is still running; '}then publish fees.</>}
+          : <>Fee collection is <b>OFF</b>. Finish Setup: {settings.parentSharePct === undefined ? 'choose who pays the transaction cost; ' : ''}{!settings.settlementView ? 'add the school payout account; ' : settings.settlementView.status !== 'verified' ? 'wait for Paystack to verify the payout account; ' : 'the security hold is still running; '}then publish fees.</>}
       </div>
       <div style={{ display: 'flex', gap: 6, overflowX: 'auto', marginBottom: 12 }}>
         {(['setup', 'structure', 'accounts', 'payments'] as Tab[]).map(t => (
@@ -123,36 +123,61 @@ function SettlementCard({ settings, onSaved, toast }: { settings: FeeSettings; o
   const [banks, setBanks] = useState<Bank[] | null>(null);
   const [open, setOpen] = useState(!v);
   const [bank, setBank] = useState(''); const [num, setNum] = useState(''); const [name, setName] = useState('');
+  const [sentTo, setSentTo] = useState(''); const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => { if (open && !banks) listFeeBanks({}).then(r => setBanks(r.banks)).catch(e => toast(errMsg(e))); }, [open, banks, toast]);
-  async function save() {
+
+  const isTill = bank === 'MPTILL';
+  const valid = !!bank && num.length >= (isTill ? 5 : 4) && name.trim().length >= 3;
+  const details = { bankCode: bank, accountNumber: num, accountName: name.trim() };
+  // A code only works for the details it was sent for, so editing any field starts again.
+  const edit = (set: (s: string) => void) => (value: string) => { set(value); setSentTo(''); setCode(''); };
+  const close = () => { setOpen(false); setSentTo(''); setCode(''); setNum(''); };
+
+  async function run(step: () => Promise<void>) {
     setBusy(true);
-    try { await saveSettlementAccount({ bankCode: bank, accountNumber: num, accountName: name }); toast('Saved. Desk will verify the account.'); setNum(''); setOpen(false); await onSaved(); } catch (e) { toast(errMsg(e)); }
+    try { await step(); } catch (e) { toast(errMsg(e)); }
     setBusy(false);
   }
-  const hold = v?.holdUntil && v.holdUntil > Date.now() ? Math.ceil((v.holdUntil - Date.now()) / 3_600_000) : 0;
+  const send = () => run(async () => { const r = await requestSettlementOtp(details); setSentTo(r.sentTo); setCode(''); toast('Code sent.'); });
+  const confirm = () => run(async () => { await saveSettlementAccount({ ...details, code }); close(); toast('Saved. Waiting for Paystack verification.'); await onSaved(); });
+  const check = () => run(async () => {
+    const r = await checkSettlementStatus({});
+    toast(r.status === 'verified' ? 'Account verified.' : 'Not verified yet. We keep checking automatically.');
+    await onSaved();
+  });
+
   return (
     <div className="card">
       <div className="card-header"><div className="card-title">School payout account</div>
-        {v && <span className={`tag ${v.status === 'verified' ? 'tag-mint' : v.status === 'rejected' ? 'tag-red' : 'tag-gold'}`}>{v.status === 'verified' ? 'Verified' : v.status === 'rejected' ? 'Rejected' : 'Awaiting Desk'}</span>}
+        {v && <span className={`tag ${v.status === 'verified' ? 'tag-mint' : v.status === 'rejected' ? 'tag-red' : 'tag-gold'}`}>{v.status === 'verified' ? 'Verified' : v.status === 'rejected' ? 'Rejected' : 'Awaiting verification'}</span>}
       </div>
       <div className="card-body">
         {v && !open && (<>
           <p style={{ fontSize: 13 }}><b>{v.accountName}</b><br />Account ending {v.accountLast4}</p>
-          {hold > 0 && <p style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 6 }}>Security hold: fees can be collected in about {hold} hour{hold === 1 ? '' : 's'} once verified.</p>}
-          <button className="btn-secondary" style={{ marginTop: 10 }} onClick={() => setOpen(true)}>Change account</button>
+          {v.status === 'pending' && <p style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 6 }}>Samuhia verifies the account with Paystack. Fee payments switch on automatically and you get an SMS.</p>}
+          <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+            {v.status === 'pending' && <button className="btn-primary" disabled={busy} onClick={check}>{busy ? 'Checking…' : 'Check now'}</button>}
+            <button className="btn-secondary" onClick={() => setOpen(true)}>Change account</button>
+          </div>
         </>)}
         {open && (<>
-          <p style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 10 }}>Fees are paid straight into this account. Use the school's own bank account or M-PESA Paybill/Till. Any change pauses collection until Desk re-verifies it, and an SMS alert is sent to the school phone.</p>
-          <div className="form-group"><label className="form-label">Bank or M-PESA</label>
-            <select className="form-select" value={bank} onChange={e => setBank(e.target.value)}>
+          <p style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 10 }}>Fees are paid straight into this account. Use the school's own bank account or M-PESA Till. We confirm changes with a code sent to the school admin's phone, and collection pauses until the new account is verified.</p>
+          <div className="form-group"><label className="form-label">Bank or M-PESA Till</label>
+            <select className="form-select" value={bank} onChange={e => edit(setBank)(e.target.value)}>
               <option value="">{banks ? 'Choose…' : 'Loading…'}</option>{banks?.map(b => <option key={b.code} value={b.code}>{b.name}</option>)}
             </select></div>
-          <div className="form-group"><label className="form-label">Account / Paybill / Till number</label><input className="form-input" inputMode="numeric" value={num} onChange={e => setNum(e.target.value.replace(/\D/g, '').slice(0, 20))} /></div>
-          <div className="form-group"><label className="form-label">Account name (as registered)</label><input className="form-input" value={name} maxLength={80} onChange={e => setName(e.target.value)} placeholder="e.g. Greenfield Primary School" /></div>
+          <div className="form-group"><label className="form-label">{isTill ? 'Till number' : 'Account number'}</label><input className="form-input" inputMode="numeric" value={num} onChange={e => edit(setNum)(e.target.value.replace(/\D/g, '').slice(0, isTill ? 8 : 20))} /></div>
+          <div className="form-group"><label className="form-label">Account name (as registered)</label><input className="form-input" value={name} maxLength={80} onChange={e => edit(setName)(e.target.value)} placeholder="e.g. Greenfield Primary School" /></div>
+          {sentTo && (
+            <div className="form-group"><label className="form-label">6-digit code sent to {sentTo}</label>
+              <input className="form-input" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} />
+              <button type="button" onClick={send} disabled={busy} style={{ marginTop: 6, background: 'none', border: 0, color: 'var(--mint)', cursor: 'pointer' }}>Send a new code</button>
+            </div>
+          )}
           <div style={{ display: 'flex', gap: 8 }}>
-            {v && <button className="btn-secondary" style={{ flex: 1 }} onClick={() => setOpen(false)}>Cancel</button>}
-            <button className="btn-primary" style={{ flex: 2 }} disabled={busy || !bank || num.length < 4 || name.trim().length < 3} onClick={save}>{busy ? 'Saving…' : 'Save account'}</button>
+            {v && <button className="btn-secondary" style={{ flex: 1 }} onClick={close}>Cancel</button>}
+            <button className="btn-primary" style={{ flex: 2 }} disabled={busy || !valid || (!!sentTo && code.length !== 6)} onClick={sentTo ? confirm : send}>{busy ? 'Please wait…' : sentTo ? 'Confirm and save' : 'Send code to admin phone'}</button>
           </div>
         </>)}
       </div>
