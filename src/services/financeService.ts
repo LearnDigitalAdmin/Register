@@ -9,7 +9,7 @@ import type { UserProfile } from '../types';
 const fns = getFunctions(app, 'africa-south1');
 const call = <I, O>(name: string, timeout = 70_000) => async (data: I): Promise<O> => (await httpsCallable<I, O>(fns, name, { timeout })(data)).data;
 
-export const manageBursar = call<{ uid: string; action: 'approve' | 'reject' | 'remove' }, { ok: true }>('manageBursar');
+export const manageBursar = call<{ uid: string; action: 'approve' | 'reject' | 'remove' | 'signOn' | 'signOff' }, { ok: true }>('manageBursar');
 export const recordManualPayment = call<{ studentId: string; amountMinor: number; method: string; externalRef: string; paidOn: string; note: string; chargeId?: string; sendReceipt: boolean; requestId: string }, { ok: true; receiptNo: string; smsSent: boolean }>('recordManualPayment');
 export const sendFeeReceipt = call<{ reference: string }, { ok: true; smsSent: boolean }>('sendFeeReceipt');
 export const voidFeePayment = call<{ reference: string; reason: string }, { ok: true }>('voidFeePayment');
@@ -32,7 +32,7 @@ export async function saveTermDates(schoolId: string, year: number, terms: Terms
   await setDoc(doc(db, 'termDates', `${schoolId}_${year}`), { schoolId, year, terms, updatedAt: Date.now() });
 }
 
-export interface StaffMember extends UserProfile { bursarStatus?: 'active' | 'rejected' | 'removed' }
+export interface StaffMember extends UserProfile { bursarSigns?: boolean; bursarStatus?: 'active' | 'rejected' | 'removed' }
 export async function listBursars(schoolId: string): Promise<StaffMember[]> {
   const s = await getDocs(query(collection(db, 'users'), where('schoolId', '==', schoolId), where('role', '==', 'bursar'), limit(50)));
   return s.docs.map(d => d.data() as StaffMember);

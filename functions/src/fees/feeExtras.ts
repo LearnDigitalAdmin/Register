@@ -11,7 +11,7 @@ import { REGISTER_SECRETS_BUNDLE, bundleSecret } from "./secrets";
 import { StructureDoc, StudentDoc, applyStudent } from "./feeCallables";
 import { Override, TERM_KEY } from "./feeData";
 import { levelOf } from "../shared/classLevels";
-import { logActivity, requireFinance } from "../finance/access";
+import { STAFF_COL, logActivity, requireFinance } from "../finance/access";
 
 const REGION = "africa-south1";
 const OPTS = { region: REGION, memory: "256MiB" as const, timeoutSeconds: 30, maxInstances: 10 };
@@ -36,18 +36,20 @@ export function sniffImage(buf: Buffer): "image/png" | "image/jpeg" | "image/web
 }
 
 /**
- * A 30-minute link to PAY's signing page, where the school admin sets their own signature and the school stamp (SMS code
+ * A 30-minute link to PAY's signing page, where the school admin (or the signing bursar) sets their own signature; only the admin gets the stamp (SMS code
  * on their registered number). PAY reads the session from this database; only the hash of the token is stored.
  */
 export const createSigningLink = onCall(OPTS, async (request: Req) => {
-  const caller = await requireSchoolAdmin(request.auth);
+  const caller = await requireFinance(request.auth);
+  const isAdmin = caller.role === "schoolAdmin";
+  if (!isAdmin && (await db.collection(STAFF_COL).doc(caller.schoolId).get()).get("signerUid") !== caller.uid) bad("Ask your school admin to allow you to sign.");
   const user = (await db.collection("users").doc(caller.uid).get()).data() ?? {};
   const digits = String([user.phone].flat()[0] ?? "").replace(/\D/g, "").replace(/^0/, "254");
   if (!/^254[17]\d{8}$/.test(digits)) bad("Add a Kenyan mobile number to your profile first.");
   const token = "r" + crypto.randomBytes(24).toString("base64url");
   await db.collection("signSessions").doc(crypto.createHash("sha256").update(token).digest("hex")).create({
-    type: "setup", org: `school:${caller.schoolId}`, canEditStamp: true, exp: Date.now() + 30 * 60_000,
-    signer: { uid: caller.uid, name: String(user.name ?? user.fullName ?? ""), phone: `+${digits}`, canStamp: true },
+    type: "setup", org: `school:${caller.schoolId}`, canEditStamp: isAdmin, exp: Date.now() + 30 * 60_000,
+    signer: { uid: caller.uid, name: String(user.name ?? user.fullName ?? ""), phone: `+${digits}`, canStamp: isAdmin },
   });
   return { url: `https://pay.samuhia.co.ke/sign/${token}` };
 });

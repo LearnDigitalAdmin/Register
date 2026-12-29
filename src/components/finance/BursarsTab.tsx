@@ -7,8 +7,8 @@ export default function BursarsTab({ bursars, schoolId, onChanged, toast }: { bu
   const [busy, setBusy] = useState(false);
   const active = bursars.filter(b => b.bursarStatus === 'active');
   const pending = bursars.filter(b => !b.bursarStatus);
-  async function act(b: StaffMember, action: 'approve' | 'reject' | 'remove') {
-    if (action !== 'reject' && !window.confirm(action === 'approve' ? `Give ${b.displayName} access to all fee accounts?` : `Remove ${b.displayName} as bursar?`)) return;
+  async function act(b: StaffMember, action: 'approve' | 'reject' | 'remove' | 'signOn' | 'signOff') {
+    if ((action === 'approve' || action === 'remove') && !window.confirm(action === 'approve' ? `Give ${b.displayName} access to all fee accounts?` : `Remove ${b.displayName} as bursar?`)) return;
     setBusy(true);
     try { await manageBursar({ uid: b.uid, action }); toast('Done.'); await onChanged(); } catch (e) { toast(errMsg(e)); }
     setBusy(false);
@@ -32,7 +32,10 @@ export default function BursarsTab({ bursars, schoolId, onChanged, toast }: { bu
       <div className="card">
         <div className="card-header"><div className="card-title">Bursars ({active.length} of 2)</div></div>
         {active.length === 0 && <div className="card-body" style={{ fontSize: 13, color: 'var(--text-2)' }}>None yet.</div>}
-        {active.map(b => row(b, <button className="btn-secondary btn-xs" disabled={busy} onClick={() => act(b, 'remove')}>Remove</button>))}
+        {active.map(b => row(b, <>
+          <button className="btn-secondary btn-xs" disabled={busy} onClick={() => act(b, b.bursarSigns ? 'signOff' : 'signOn')}>{b.bursarSigns ? 'Stop signing' : 'Allow to sign'}</button>
+          <button className="btn-secondary btn-xs" disabled={busy} onClick={() => act(b, 'remove')}>Remove</button>
+        </>))}
       </div>
     </>
   );

@@ -1,3 +1,4 @@
+import { createSigningLink } from '../services/feesService';
 import { useEffect, useState } from 'react';
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../firebase';
@@ -8,7 +9,7 @@ import { getClassStructure } from '../services/academicYearService';
 import type { ClassStructure, UserProfile } from '../types';
 
 /** The bursar's workspace: accounting only. Waits here until the school admin approves. */
-export default function BursarHome({ profile }: { profile: UserProfile & { bursarStatus?: string } }) {
+export default function BursarHome({ profile }: { profile: UserProfile & { bursarStatus?: string; bursarSigns?: boolean } }) {
   const { logOut, refreshProfile } = useAuth();
   const { toast, ToastEl } = useToast();
   const [school, setSchool] = useState<{ structure: ClassStructure | null; yearLabel: string } | null>(null);
@@ -36,9 +37,14 @@ export default function BursarHome({ profile }: { profile: UserProfile & { bursa
             </p>
             <button className="btn-primary" onClick={() => void refreshProfile()}>Check again</button>
           </div></div>
-        ) : !school ? <div className="spinner" style={{ margin: '40px auto' }} /> : (
+        ) : !school ? <div className="spinner" style={{ margin: '40px auto' }} /> : (<>
+          {profile.bursarSigns && <button className="btn-secondary" style={{ marginBottom: 10 }} onClick={async () => {
+            const tab = window.open('', '_blank'); // opened during the click so it is not blocked
+            try { const { url } = await createSigningLink({}); if (tab) tab.location.href = url; else window.location.assign(url); }
+            catch (e) { tab?.close(); toast((e as Error).message); }
+          }}>My signature</button>}
           <FeesPanel schoolId={profile.schoolId} viewer={{ uid: profile.uid, role: 'bursar' }} classes={school.structure?.classes ?? []} levels={school.structure?.levels ?? []} yearLabel={school.yearLabel} toast={toast} />
-        )}
+        </>)}
       </main>
       {ToastEl}
     </div>
