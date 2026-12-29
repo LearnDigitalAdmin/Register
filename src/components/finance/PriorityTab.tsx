@@ -22,7 +22,7 @@ export default function PriorityTab({ policy, structures, onSaved, toast }: { po
   }
 
   return (
-    <div className="card">
+    <div className="card fin-narrow">
       <div className="card-header"><div className="card-title">What a part-payment clears first</div></div>
       <div className="card-body">
         {!policy.active && <div className="notice" style={{ marginBottom: 12, borderLeft: '3px solid var(--gold)' }}>No priority saved yet: payments go to the oldest due item first.</div>}
@@ -45,7 +45,7 @@ export default function PriorityTab({ policy, structures, onSaved, toast }: { po
           <input className="form-input" style={{ flex: 1, minWidth: 0 }} maxLength={60} placeholder="New vote head" value={name} onChange={e => setName(e.target.value)} />
           <button className="btn-secondary" disabled={name.trim().length < 2 || heads.length >= MAX_HEADS} onClick={add}>Add</button>
         </div>
-        <button className="btn-primary" style={{ width: '100%' }} disabled={busy || !heads.length} onClick={save}>{busy ? 'Applying…' : 'Save priority'}</button>
+        <button className="btn-primary fin-wide" disabled={busy || !heads.length} onClick={save}>{busy ? 'Applying…' : 'Save priority'}</button>
         <p style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 8 }}>Applies to future payments. Money already paid is not moved.</p>
       </div>
     </div>

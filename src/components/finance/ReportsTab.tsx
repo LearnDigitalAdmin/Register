@@ -27,7 +27,7 @@ export default function ReportsTab({ accounts, policy, levels, yearLabel }: { ac
 
   return (
     <>
-      <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
+      <div className="fin-filters">
         <select className="form-select" value={filter.year} onChange={e => setFilter({ ...filter, year: e.target.value })}>{years.map(y => <option key={y}>{y}</option>)}</select>
         <select className="form-select" value={filter.term ?? ''} onChange={e => setFilter({ ...filter, term: (e.target.value || undefined) as ReportFilter['term'] })}>
           <option value="">Whole year</option>{TERM_IDS.map(t => <option key={t} value={t}>Term {t.slice(1)}</option>)}
@@ -36,7 +36,7 @@ export default function ReportsTab({ accounts, policy, levels, yearLabel }: { ac
       </div>
       {chips.length > 0 && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>{chips.map(c => <button key={c.label} className="chip" onClick={() => setFilter({ ...filter, ...c.clear })}>{c.label} ✕</button>)}</div>}
       <div className="card"><div className="table-wrap">
-        <table>
+        <table className="fin-report">
           <thead><tr><th>{GROUPS.find(g => g[0] === group)![1]}</th><th>Students</th><th>Billed</th><th>Collected</th><th>Owed</th><th>Rate</th></tr></thead>
           <tbody>
             {rows.map(r => <tr key={r.key} onClick={() => drill(r.key)} style={{ cursor: group === 'student' ? 'default' : 'pointer' }}><td><b>{r.label}</b></td>{line(r)}</tr>)}

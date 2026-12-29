@@ -15,19 +15,28 @@ import LedgersTab from './finance/LedgersTab';
 import PaymentRow from './finance/PaymentRow';
 import PriorityTab from './finance/PriorityTab';
 import ReportsTab from './finance/ReportsTab';
-import StudentPayments from './finance/StudentPayments';
+import AccountsTab from './finance/AccountsTab';
+import './finance/finance.css';
 import type { Viewer } from './finance/util';
 
 const kes = (minor: number) => `KES ${(minor / 100).toLocaleString('en-KE', { minimumFractionDigits: minor % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
 const toMinor = (v: string) => Math.round(Number(v.replace(/,/g, '')) * 100);
 const errMsg = (e: unknown) => (e as { message?: string })?.message?.replace(/^.*?:\s*/, '') || 'Something went wrong. Please try again.';
-type Tab = 'setup' | 'structure' | 'priority' | 'accounts' | 'payments' | 'reports' | 'ledgers' | 'bursars' | 'activity';
-const TAB_LABEL: Record<Tab, string> = { setup: 'Setup', structure: 'Fee structure', priority: 'Priority', accounts: 'Accounts', payments: 'Payments', reports: 'Reports', ledgers: 'Ledgers', bursars: 'Bursars', activity: 'Activity' };
+export type FeesTab = 'setup' | 'structure' | 'priority' | 'accounts' | 'payments' | 'reports' | 'ledgers' | 'bursars' | 'activity';
+const TAB_LABEL: Record<FeesTab, string> = { setup: 'Setup', structure: 'Fee structure', priority: 'Priority', accounts: 'Accounts', payments: 'Payments', reports: 'Reports', ledgers: 'Ledgers', bursars: 'Bursars', activity: 'Activity' };
 type Preset = 'parent' | 'split' | 'school' | null;
 
-export default function FeesPanel({ schoolId, viewer, classes, levels, yearLabel, toast }: { schoolId: string; viewer: Viewer; classes: string[]; levels: string[]; yearLabel: string; toast: (m: string) => void }) {
+export default function FeesPanel({ schoolId, viewer, classes, levels, yearLabel, toast, section, onSection, openStudent, onStudents }: {
+  schoolId: string; viewer: Viewer; classes: string[]; levels: string[]; yearLabel: string; toast: (m: string) => void;
+  /** Set when the surrounding page has its own menu (the bursar workspace): the tab row is then not drawn. */
+  section?: FeesTab; onSection?: (t: FeesTab) => void;
+  /** Opens this student's account; `n` changes on each request so the same student can be reopened. */
+  openStudent?: { id: string; n: number }; onStudents?: (list: { id: string; name: string; admissionNo: string }[]) => void;
+}) {
   const isAdmin = viewer.role === 'schoolAdmin';
-  const [tab, setTab] = useState<Tab>(isAdmin ? 'setup' : 'accounts');
+  const [ownTab, setOwnTab] = useState<FeesTab>(isAdmin ? 'setup' : 'accounts');
+  const tab = section ?? ownTab;
+  const setTab = onSection ?? setOwnTab;
   const [policy, setPolicy] = useState<FeePolicy>(EMPTY_POLICY);
   const [bursars, setBursars] = useState<StaffMember[]>([]);
   const [settings, setSettings] = useState<FeeSettings>({});
@@ -44,6 +53,7 @@ export default function FeesPanel({ schoolId, viewer, classes, levels, yearLabel
     setLoading(false);
   }, [schoolId, isAdmin, toast]);
   useEffect(() => { void reload(); }, [reload]);
+  useEffect(() => { onStudents?.(accounts.map(a => ({ id: a.studentId, name: a.studentName, admissionNo: a.admissionNo }))); }, [accounts, onStudents]);
   const waiting = bursars.filter(b => !b.bursarStatus).length;
 
   const ready = settings.parentSharePct !== undefined && settings.settlementView?.status === 'verified' && !((settings.settlementView.holdUntil ?? 0) > Date.now());
@@ -51,22 +61,22 @@ export default function FeesPanel({ schoolId, viewer, classes, levels, yearLabel
   if (loading) return <div className="spinner" style={{ margin: '40px auto' }} />;
   return (
     <div>
-      <div className="notice" style={{ marginBottom: 12, borderLeft: `3px solid ${ready ? 'var(--mint)' : 'var(--gold)'}` }}>
+      {(!section || tab === 'accounts' || !ready) && <div className="notice" style={{ marginBottom: 12, borderLeft: `3px solid ${ready ? 'var(--mint)' : 'var(--gold)'}` }}>
         {ready ? <>Fee collection is <b>ON</b>. Parents pay with the school code <b>SY-{settings.payCode}</b>.</>
           : !isAdmin ? <>Online fee collection is <b>OFF</b> until the school admin finishes Setup. You can still record payments received.</> : <>Fee collection is <b>OFF</b>. Finish Setup: {settings.parentSharePct === undefined ? 'choose who pays the transaction cost; ' : ''}{!settings.settlementView ? 'add the school payout account; ' : settings.settlementView.status !== 'verified' ? 'wait for Paystack to verify the payout account; ' : 'the security hold is still running; '}then publish fees.</>}
-      </div>
-      <div style={{ display: 'flex', gap: 6, overflowX: 'auto', marginBottom: 12 }}>
-        {(Object.keys(TAB_LABEL) as Tab[]).filter(t => isAdmin || (t !== 'setup' && t !== 'bursars')).map(t => (
+      </div>}
+      {!section && <div style={{ display: 'flex', gap: 6, overflowX: 'auto', marginBottom: 12 }}>
+        {(Object.keys(TAB_LABEL) as FeesTab[]).filter(t => isAdmin || (t !== 'setup' && t !== 'bursars')).map(t => (
           <button key={t} className="tab-btn" style={tab === t ? { background: 'var(--ink)', color: '#fff' } : undefined} onClick={() => setTab(t)}>
             {TAB_LABEL[t]}{t === 'bursars' && waiting > 0 ? ` (${waiting})` : ''}
           </button>
         ))}
-      </div>
+      </div>}
       {isAdmin && waiting > 0 && tab !== 'bursars' && <div className="notice" style={{ marginBottom: 12, borderLeft: '3px solid var(--gold)', cursor: 'pointer' }} onClick={() => setTab('bursars')}>A bursar is waiting for your approval. Tap to review.</div>}
       {tab === 'setup' && isAdmin && <SetupTab schoolId={schoolId} settings={settings} onSaved={reload} toast={toast} />}
       {tab === 'structure' && <StructureTab classes={classes} levels={levels} yearLabel={yearLabel} structures={structures} onChanged={reload} toast={toast} />}
       {tab === 'priority' && <PriorityTab policy={policy} structures={structures} onSaved={reload} toast={toast} />}
-      {tab === 'accounts' && <AccountsTab accounts={accounts} structures={structures} levels={levels} yearLabel={yearLabel} viewer={viewer} onChanged={reload} toast={toast} />}
+      {tab === 'accounts' && <AccountsTab accounts={accounts} structures={structures} levels={levels} yearLabel={yearLabel} viewer={viewer} openStudent={openStudent} onChanged={reload} toast={toast} />}
       {tab === 'payments' && <PaymentsTab payments={payments} accounts={accounts} viewer={viewer} onChanged={reload} toast={toast} />}
       {tab === 'reports' && <ReportsTab accounts={accounts} policy={policy} levels={levels} yearLabel={yearLabel} />}
       {tab === 'ledgers' && <LedgersTab schoolId={schoolId} yearLabel={yearLabel} toast={toast} />}
@@ -207,120 +217,11 @@ function SettlementCard({ settings, onSaved, toast }: { settings: FeeSettings; o
   );
 }
 
-// ───────────────────────────────────────────────────────────────────────── Accounts
-function AccountsTab({ accounts, structures, levels, yearLabel, viewer, onChanged, toast }: { accounts: StudentAccount[]; structures: FeeStructure[]; levels: string[]; yearLabel: string; viewer: Viewer; onChanged: () => Promise<void>; toast: (m: string) => void }) {
-  const [q, setQ] = useState(''); const [open, setOpen] = useState<StudentAccount | null>(null);
-  const list = useMemo(() => {
-    const t = q.trim().toLowerCase();
-    return accounts.filter(a => !t || a.studentName.toLowerCase().includes(t) || a.admissionNo.toLowerCase().includes(t) || a.classCode.toLowerCase().includes(t)).sort((a, b) => b.owedMinor - a.owedMinor).slice(0, 300);
-  }, [accounts, q]);
-  const totalOwed = accounts.reduce((n, a) => n + a.owedMinor, 0), totalPaid = accounts.reduce((n, a) => n + (a.paidMinor ?? 0), 0);
-  useEffect(() => { if (open) setOpen(accounts.find(a => a.id === open.id) ?? null); }, [accounts]); // eslint-disable-line react-hooks/exhaustive-deps
-  return (
-    <>
-      <div className="stats-grid"><div className="stat-card"><div className="stat-label">Collected</div><div className="stat-value" style={{ fontSize: 18 }}>{kes(totalPaid)}</div></div><div className="stat-card"><div className="stat-label">Still owed</div><div className="stat-value" style={{ fontSize: 18, color: 'var(--red)' }}>{kes(totalOwed)}</div></div></div>
-      <input className="form-input" placeholder="Search name, admission no. or class" value={q} onChange={e => setQ(e.target.value)} style={{ marginBottom: 10 }} />
-      <div className="card">
-        {list.length === 0 && <div className="card-body" style={{ fontSize: 13, color: 'var(--text-2)' }}>No fee accounts yet. Save and publish a fee structure first.</div>}
-        {list.map(a => (
-          <div key={a.id} className="row-item" onClick={() => setOpen(a)} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, padding: '10px 12px', borderBottom: '1px solid var(--border)', cursor: 'pointer' }}>
-            <div style={{ minWidth: 0 }}><b style={{ fontSize: 13 }}>{a.studentName}</b><div style={{ fontSize: 11, color: 'var(--text-3)' }}>{a.admissionNo} · {a.classCode}</div></div>
-            <span className={`tag ${a.owedMinor > 0 ? 'tag-gold' : 'tag-mint'}`} style={{ whiteSpace: 'nowrap', alignSelf: 'center' }}>{a.owedMinor > 0 ? kes(a.owedMinor) : 'Paid up'}</span>
-          </div>
-        ))}
-      </div>
-      {open && <AccountModal account={open} structures={structures} levels={levels} yearLabel={yearLabel} viewer={viewer} onClose={() => setOpen(null)} onChanged={onChanged} toast={toast} />}
-    </>
-  );
-}
-
-function AccountModal({ account, structures, levels, yearLabel, viewer, onClose, onChanged, toast }: { account: StudentAccount; structures: FeeStructure[]; levels: string[]; yearLabel: string; viewer: Viewer; onClose: () => void; onChanged: () => Promise<void>; toast: (m: string) => void }) {
-  const [busy, setBusy] = useState(false);
-  const [term, setTerm] = useState('T1');
-  const [edit, setEdit] = useState<{ itemId: string; amount: string } | null>(null);
-  const [custom, setCustom] = useState({ name: '', amount: '', due: '' });
-  const termKey = `${yearLabel}_${term}`;
-  const lv = levelOf(account.classCode, levels);
-  const structure = structures.find(s => s.termKey === termKey && s.classCode === account.classCode) ?? (lv ? structures.find(s => s.termKey === termKey && s.classCode === lv) : undefined);
-  const [payPhone, setPayPhone] = useState(''); const [payAmt, setPayAmt] = useState(''); const [payMsg, setPayMsg] = useState('');
-  useEffect(() => { void getStudentPhone(account.studentId).then(setPayPhone).catch(() => undefined); }, [account.studentId]);
-  async function requestPayment() {
-    setBusy(true); setPayMsg('');
-    try {
-      const r = await adminRequestFeePayment({ studentId: account.studentId, payPhone, ...(payAmt ? { amountMinor: toMinor(payAmt) } : {}) });
-      setPayMsg(`${r.displayText}. Waiting for the parent to approve…`);
-      for (let i = 0; i < 22; i++) {
-        await new Promise(res => setTimeout(res, 4000));
-        const st = await getPaymentStatus(r.reference);
-        if (st.status === 'success') { setPayMsg(`Paid. Receipt ${st.receiptNo ?? ''} sent to the parent.`); await onChanged(); setBusy(false); return; }
-        if (st.status === 'failed' || st.status === 'rejected_amount') { setPayMsg('The payment was not completed.'); setBusy(false); return; }
-      }
-      setPayMsg('Still waiting. It will show under Payments once the parent approves.');
-    } catch (e) { setPayMsg(errMsg(e)); }
-    setBusy(false);
-  }
-  const run = async (fn: () => Promise<unknown>, ok: string) => { setBusy(true); try { await fn(); toast(ok); await onChanged(); } catch (e) { toast(errMsg(e)); } setBusy(false); };
-  const charges = Object.entries(account.charges ?? {}).sort((a, b) => a[1].dueAt - b[1].dueAt);
-  return (
-    <div className="modal-overlay open" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="modal" style={{ maxHeight: '90vh', overflowY: 'auto' }}>
-        <div className="modal-header"><div className="modal-title">{account.studentName}</div><button className="modal-close" onClick={onClose} aria-label="Close">✕</button></div>
-        <p style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 10 }}>{account.admissionNo} · {account.classCode} · Owed <b>{kes(account.owedMinor)}</b>{account.creditMinor > 0 && <> · Credit <b>{kes(account.creditMinor)}</b></>}</p>
-        {charges.length === 0 && <p style={{ fontSize: 13 }}>No charges yet.</p>}
-        {charges.map(([id, c]) => (
-          <div key={id} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '8px 0', borderBottom: '1px solid var(--border)', fontSize: 12.5 }}>
-            <span style={{ minWidth: 0 }}>{c.name}<br /><span style={{ color: 'var(--text-3)', fontSize: 11 }}>{c.termKey.split('_')[1]} · due {new Date(c.dueAt).toLocaleDateString('en-KE')}{c.source === 'student' ? ' · adjusted' : ''}</span></span>
-            <span style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{kes(c.amountMinor)}<br /><span style={{ fontSize: 11, color: c.balanceMinor > 0 ? 'var(--red)' : 'var(--mint-d)' }}>{c.balanceMinor > 0 ? `owes ${kes(c.balanceMinor)}` : 'paid'}</span></span>
-          </div>
-        ))}
-        {account.owedMinor > 0 && (
-          <div className="form-group" style={{ marginTop: 16, padding: 12, border: '1px solid var(--border)', borderRadius: 10 }}>
-            <label className="form-label">Ask the parent to pay now (M-PESA prompt)</label>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <input className="form-input" style={{ flex: 1, minWidth: 0 }} inputMode="tel" placeholder="07XX XXX XXX" value={payPhone} onChange={e => setPayPhone(e.target.value.replace(/[^\d+]/g, '').slice(0, 14))} />
-              <input className="form-input" style={{ flex: 1, minWidth: 0 }} inputMode="decimal" placeholder={`KES (blank = ${kes(account.owedMinor)})`} value={payAmt} onChange={e => setPayAmt(e.target.value.replace(/[^\d.]/g, ''))} />
-            </div>
-            <button className="btn-primary" style={{ marginTop: 8, width: '100%' }} disabled={busy || payPhone.length < 10} onClick={requestPayment}>{busy && payMsg ? 'Waiting…' : 'Send payment request'}</button>
-            {payMsg && <p style={{ fontSize: 12, marginTop: 8 }}>{payMsg}</p>}
-          </div>
-        )}
-        <StudentPayments account={account} viewer={viewer} onChanged={onChanged} toast={toast} />
-        <div className="form-group" style={{ marginTop: 16 }}>
-          <label className="form-label">Adjust a class fee for this student</label>
-          <select className="form-select" value={term} onChange={e => setTerm(e.target.value)} style={{ marginBottom: 8 }}>{['T1', 'T2', 'T3'].map(t => <option key={t} value={t}>Term {t.slice(1)}</option>)}</select>
-          {!structure && <p style={{ fontSize: 12, color: 'var(--text-3)' }}>No saved fee structure for this class and term.</p>}
-          {structure?.items.map(it => (
-            <div key={it.id} style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6, fontSize: 12.5 }}>
-              <span style={{ flex: 1 }}>{it.name} ({kes(it.amountMinor)})</span>
-              {edit?.itemId === it.id
-                ? <><input className="form-input" style={{ width: 90 }} inputMode="decimal" placeholder="KES" value={edit.amount} onChange={e => setEdit({ itemId: it.id, amount: e.target.value.replace(/[^\d.]/g, '') })} />
-                  <button className="btn-primary btn-xs" disabled={busy || edit.amount === ''} onClick={() => run(() => saveStudentFeeOverride({ action: 'adjust', termKey, studentId: account.studentId, itemId: it.id, amountMinor: toMinor(edit.amount) }), 'Updated.').then(() => setEdit(null))}>Set</button></>
-                : <><button className="btn-secondary btn-xs" onClick={() => setEdit({ itemId: it.id, amount: '' })}>Change</button>
-                  <button className="btn-secondary btn-xs" disabled={busy} onClick={() => run(() => saveStudentFeeOverride({ action: 'adjust', termKey, studentId: account.studentId, itemId: it.id, amountMinor: 0 }), 'Waived.')}>Waive</button>
-                  <button className="btn-secondary btn-xs" disabled={busy} onClick={() => run(() => saveStudentFeeOverride({ action: 'clear', termKey, studentId: account.studentId, itemId: it.id }), 'Back to class fee.')}>Reset</button></>}
-            </div>
-          ))}
-        </div>
-        <div className="form-group">
-          <label className="form-label">Add an extra charge (Term {term.slice(1)})</label>
-          <input className="form-input" placeholder="What for (e.g. Trip)" maxLength={60} value={custom.name} onChange={e => setCustom({ ...custom, name: e.target.value })} style={{ marginBottom: 6 }} />
-          <div style={{ display: 'flex', gap: 6 }}>
-            <input className="form-input" style={{ flex: 1, minWidth: 0 }} inputMode="decimal" placeholder="KES" value={custom.amount} onChange={e => setCustom({ ...custom, amount: e.target.value.replace(/[^\d.]/g, '') })} />
-            <input className="form-input" style={{ flex: 1, minWidth: 0 }} type="date" value={custom.due} onChange={e => setCustom({ ...custom, due: e.target.value })} />
-          </div>
-          <button className="btn-primary" style={{ marginTop: 8, width: '100%' }} disabled={busy || custom.name.trim().length < 2 || !custom.amount || !custom.due}
-            onClick={() => run(() => saveStudentFeeOverride({ action: 'custom_add', termKey, studentId: account.studentId, name: custom.name.trim(), amountMinor: toMinor(custom.amount), dueDate: custom.due }), 'Charge added.').then(() => setCustom({ name: '', amount: '', due: '' }))}>Add charge</button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 // ───────────────────────────────────────────────────────────────────────── Payments
 function PaymentsTab({ payments, accounts, viewer, onChanged, toast }: { payments: FeePayment[]; accounts: StudentAccount[]; viewer: Viewer; onChanged: () => Promise<void>; toast: (m: string) => void }) {
   const byStudent = useMemo(() => new Map(accounts.map(a => [a.studentId, a])), [accounts]);
   return (
-    <div className="card">
+    <div className="card fin-narrow">
       {payments.length === 0 && <div className="card-body" style={{ fontSize: 13, color: 'var(--text-2)' }}>No payments yet.</div>}
       {payments.map(p => <PaymentRow key={p.id} p={p} title={byStudent.get(p.studentId)?.studentName ?? 'Student'} viewer={viewer} onChanged={onChanged} toast={toast} />)}
     </div>

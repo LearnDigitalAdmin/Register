@@ -72,7 +72,7 @@ export default function LedgersTab({ schoolId, yearLabel, toast }: { schoolId: s
   }
 
   return (
-    <>
+    <div className="fin-cols">
       <div className="card">
         <div className="card-header"><div className="card-title">School calendar: term dates {year}</div></div>
         <div className="card-body">
@@ -83,14 +83,14 @@ export default function LedgersTab({ schoolId, yearLabel, toast }: { schoolId: s
               <input type="date" className="form-input" style={{ flex: 1, minWidth: 0 }} aria-label={`Term ${t.slice(1)} closes`} value={terms[t]?.end ?? ''} onChange={e => setDate(t, 'end', e.target.value)} />
             </div>
           ))}
-          <button className="btn-secondary" style={{ width: '100%' }} onClick={saveCalendar}>Save term dates</button>
+          <button className="btn-secondary fin-wide" onClick={saveCalendar}>Save term dates</button>
           <p style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 8 }}>A term's ledger also covers the holiday that follows it, so the three terms add up to the year.</p>
         </div>
       </div>
       <div className="card">
         <div className="card-header"><div className="card-title">Download ledger (Excel)</div></div>
         <div className="card-body">
-          <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
+          <div className="fin-filters">
             <select className="form-select" value={kind} onChange={e => setKind(e.target.value as LedgerKind)}>
               <option value="monthly">Monthly · KES 200</option><option value="termly">Termly · KES 500</option><option value="annual">Annual · KES 2,500</option>
             </select>
@@ -102,14 +102,14 @@ export default function LedgersTab({ schoolId, yearLabel, toast }: { schoolId: s
           </div>
           <p style={{ fontSize: 12, color: blocked ? 'var(--red)' : 'var(--text-2)', marginBottom: 10 }}>{blocked || `Covers ${period}: cash book by vote head, vote head and class summaries, student balances.`}</p>
           {!needPay
-            ? <button className="btn-primary" style={{ width: '100%' }} disabled={busy || !!blocked} onClick={download}>{busy ? 'Preparing…' : 'Download'}</button>
+            ? <button className="btn-primary fin-wide" disabled={busy || !!blocked} onClick={download}>{busy ? 'Preparing…' : 'Download'}</button>
             : <>
               <input className="form-input" inputMode="tel" placeholder="M-PESA number, 07XX XXX XXX" value={phone} onChange={e => setPhone(e.target.value.replace(/[^\d+]/g, '').slice(0, 14))} style={{ marginBottom: 8 }} />
-              <button className="btn-primary" style={{ width: '100%' }} disabled={busy || phone.length < 10} onClick={pay}>{busy ? 'Waiting…' : `Pay KES ${LEDGER_PRICE_KES[kind].toLocaleString('en-KE')} and download`}</button>
+              <button className="btn-primary fin-wide" disabled={busy || phone.length < 10} onClick={pay}>{busy ? 'Waiting…' : `Pay KES ${LEDGER_PRICE_KES[kind].toLocaleString('en-KE')} and download`}</button>
             </>}
           {msg && <p style={{ fontSize: 12, marginTop: 8 }}>{msg}</p>}
         </div>
       </div>
-    </>
+    </div>
   );
 }

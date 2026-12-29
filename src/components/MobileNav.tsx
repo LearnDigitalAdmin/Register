@@ -2,23 +2,27 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react
 import NavIcon from './NavIcon';
 
 export interface MobileNavItem { id: string; label: string }
+export interface MobileNavAction { label: string; icon: string; run: () => void; net: boolean }
 
 interface Props {
   items: MobileNavItem[];          // already filtered by role
   active: string;
   onSelect: (id: string) => void;
   schoolName: string;
-  activeClass: string;
-  tokens: number;
-  onTopUp: () => void;
+  activeClass: string;             // second line under the school name
+  tokens?: number;                 // omit for roles with no SMS wallet
+  onTopUp?: () => void;
   userName: string;
   userEmail: string | null;
   roleLabel: string;
   onSignOut: () => void;
-  onContactUs: () => void;
+  onContactUs?: () => void;
+  actions?: MobileNavAction[];     // replaces the register/SMS/top-up shortcuts
+  studentPage?: string;            // page a searched student opens on (default 'students')
+  primary?: string[];              // default four tabs for this role
   students: { id: string; name: string; admissionNo: string }[];  // the students already loaded for this class
-  onStudent: (name: string) => void;
-  classSwitcher: ReactNode;        // rendered inside the "More" sheet (phones have no sidebar)
+  onStudent: (name: string, id: string) => void;
+  classSwitcher?: ReactNode;        // rendered inside the "More" sheet (phones have no sidebar)
 }
 
 /** Default tabs; each user can choose their own four. */
@@ -45,7 +49,7 @@ export default function MobileNav(p: Props) {
   const [saved, setSaved] = useState<string[]>(() => read(tabsKey));
 
   // Saved choice, then defaults, then the rest, filtered by what this role is given.
-  const tabs = [...new Set([...saved, ...PRIMARY, ...p.items.map(i => i.id)])]
+  const tabs = [...new Set([...saved, ...(p.primary ?? PRIMARY), ...p.items.map(i => i.id)])]
     .map(id => p.items.find(i => i.id === id)).filter((i): i is MobileNavItem => !!i).slice(0, 4);
 
   const close = () => { setSheet(false); setEditing(false); setQ(''); };
@@ -63,20 +67,20 @@ export default function MobileNav(p: Props) {
   const pick = (id: string) => { close(); p.onSelect(id); window.scrollTo({ top: 0 }); };
   const openStudent = (s: Props['students'][number]) => {
     write(recentKey, [s.id, ...read(recentKey).filter(x => x !== s.id)].slice(0, 3));
-    pick('students'); p.onStudent(s.name);
+    pick(p.studentPage ?? 'students'); p.onStudent(s.name, s.id);
   };
-  const topUp = () => { close(); p.onTopUp(); };
+  const topUp = () => { close(); p.onTopUp?.(); };
 
   const needle = q.trim().toLowerCase();
   const has = (t: string) => t.toLowerCase().includes(needle);
   const found = needle ? p.students.filter(s => has(`${s.name} ${s.admissionNo}`)).slice(0, 8) : [];
   const recent = read(recentKey).map(id => p.students.find(s => s.id === id)).filter((s): s is Props['students'][number] => !!s);
-  const lowTokens = p.tokens < 20;
-  const actions = [
+  const lowTokens = p.tokens !== undefined && p.tokens < 20;
+  const actions = (p.actions?.map(a => ({ ...a, run: () => { close(); a.run(); } })) ?? [
     { label: "Open today's register", icon: 'register', run: () => pick('register'), net: false },
     { label: 'Send SMS to parents', icon: 'messages', run: () => pick('messages'), net: true },
     { label: 'Top up SMS tokens', icon: 'fees', run: topUp, net: true },
-  ].filter(a => has(a.label));
+  ]).filter(a => has(a.label));
   const pages = p.items.filter(i => has(i.label));
 
   const student = (s: Props['students'][number]) => (
@@ -98,9 +102,9 @@ export default function MobileNav(p: Props) {
           <img src="/icons/sy/icon-72.png" alt="" width={28} height={28} />
           <span className="m-brand-txt"><b>{p.schoolName}</b><small>{p.activeClass}</small></span>
         </button>
-        <button className="m-tok" onClick={p.onTopUp} aria-label={`${p.tokens} message tokens. Top up`}>
+        {p.tokens !== undefined && <button className="m-tok" onClick={p.onTopUp} aria-label={`${p.tokens} message tokens. Top up`}>
           <b>{p.tokens}</b> tokens
-        </button>
+        </button>}
       </header>
 
       <nav className="m-nav" aria-label="Main">
@@ -164,7 +168,7 @@ export default function MobileNav(p: Props) {
                   {needle && !found.length && !pages.length && !actions.length && <p className="m-note">No matches. Try a student name, admission number or page.</p>}
                   {!needle && <>
                     <button className="m-row" onClick={() => setEditing(true)}><NavIcon id="settings" className="m-ico" /><span>Customise tabs</span></button>
-                    <button className="m-row" onClick={() => { close(); p.onContactUs(); }}><NavIcon id="deskRequests" className="m-ico" /><span>Contact us</span></button>
+                    {p.onContactUs && <button className="m-row" onClick={() => { close(); p.onContactUs?.(); }}><NavIcon id="deskRequests" className="m-ico" /><span>Contact us</span></button>}
                     <button className="m-row m-danger" onClick={() => { close(); p.onSignOut(); }}><NavIcon id="signout" className="m-ico" /><span>Sign out</span></button>
                   </>}
                 </>

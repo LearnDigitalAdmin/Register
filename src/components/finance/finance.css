@@ -1,0 +1,74 @@
+/* Accounting screens, shared by the admin's Fees panel and the bursar workspace. */
+.fin-narrow { max-width: 880px; }
+.fin-stat { font-size: clamp(15px, 1.6vw, 22px); font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.fin-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.fin-filters > * { flex: 1 1 130px; max-width: 260px; }
+.fin-filters > .fin-grow { flex: 3 1 240px; max-width: 520px; }
+.fin-cols { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); align-items: start; }
+.fin-cols > .card { margin-bottom: 0; }
+
+/* Accounts table */
+.fin-head, .fin-row { display: grid; grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr) repeat(3, minmax(0, 1.1fr)); gap: 12px; align-items: center; padding: 11px 16px; border-bottom: 1px solid var(--border); }
+.fin-head { font-size: 11.5px; font-weight: 700; color: var(--text-2); background: var(--surface-2); }
+.fin-row { width: 100%; border-width: 0 0 1px; background: none; font: inherit; font-size: 13px; color: var(--text); text-align: left; cursor: pointer; font-variant-numeric: tabular-nums; }
+.fin-row:hover { background: var(--surface-2); }
+.fin-head span:nth-child(n+3), .fin-row > span:nth-child(n+3) { text-align: right; }
+.fin-who { display: flex; flex-direction: column; min-width: 0; }
+.fin-who b { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fin-who small, .fin-due small, .fin-charge small, .fin-adjust small { display: block; font-size: 11px; color: var(--text-3); }
+.fin-bal .tag { text-transform: none; white-space: nowrap; }
+.fin-more { width: calc(100% - 24px); margin: 12px; justify-content: center; }
+.fin-m { display: none; }
+
+/* Student account window: fixed header and tabs, only the content scrolls */
+.modal.fin-modal { width: min(960px, 95vw); max-width: 960px; height: min(680px, 92vh); max-height: 92vh; padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+.fin-top { display: flex; align-items: center; gap: 14px; padding: 16px 20px; border-bottom: 1px solid var(--border); }
+.fin-top .fin-who { flex: 1; font-size: 16px; }
+.fin-due { text-align: right; font-variant-numeric: tabular-nums; }
+.fin-tabs { display: flex; gap: 4px; padding: 8px 12px; background: var(--surface-2); border-bottom: 1px solid var(--border); }
+.fin-tabs button { flex: 1; min-width: 0; padding: 9px 4px; border: 0; border-radius: 9px; background: none; font: 600 12.5px 'Sora', sans-serif; color: var(--text-2); cursor: pointer; }
+.fin-tabs button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+.fin-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
+.fin-side, .fin-main { min-height: 0; overflow-y: auto; padding: 16px 20px; overscroll-behavior: contain; }
+.fin-side { border-right: 1px solid var(--border); }
+.fin-main { display: flex; flex-direction: column; gap: 12px; }
+.fin-main > * { flex: none; }
+.fin-fields { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
+.fin-check { display: flex; gap: 8px; align-items: center; font-size: 12.5px; }
+.fin-wide { width: 100%; justify-content: center; }
+.fin-hint { font-size: 12.5px; color: var(--text-2); line-height: 1.6; }
+.fin-title { font-size: 13px; color: var(--ink); margin-top: 8px; }
+.fin-charge { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 13px; font-variant-numeric: tabular-nums; }
+.fin-charge > span:last-child { text-align: right; white-space: nowrap; }
+.fin-adjust { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.fin-adjust > div { display: flex; gap: 6px; align-items: center; }
+.fin-adjust input { width: 110px; }
+
+/* Signature page and the approval wait screen */
+.fin-solo { max-width: 560px; }
+.fin-wait { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 20px; background: var(--surface-2); }
+.fin-wait .card { width: min(100%, 440px); }
+.fin-wait .card-body { display: flex; flex-direction: column; gap: 12px; }
+
+@media (max-width: 899px) {
+  .modal.fin-modal { width: 100%; max-width: 100%; height: 94vh; height: 94dvh; max-height: 94dvh; padding: 0; position: fixed; left: 0; right: 0; bottom: 0; border-radius: 18px 18px 0 0; transform: none; }
+  .modal-overlay { align-items: flex-end; }
+  .fin-tabs button.fin-m { display: block; }
+  .fin-body { display: block; min-height: 0; position: relative; }
+  .fin-side, .fin-main { display: none; height: 100%; border: 0; padding: 14px 16px calc(20px + env(safe-area-inset-bottom, 0px)); }
+  .fin-side.on { display: block; }
+  .fin-main.on { display: flex; }
+}
+@media (max-width: 768px) {
+  .fin-head { display: none; }
+  .fin-row { grid-template-columns: minmax(0, 1fr) auto; padding: 11px 12px; font-size: 12px; }
+  .fin-row > .fin-d { display: none; }
+  .fin-who .fin-m { display: inline; }
+  .fin-filters > * { max-width: none; }
+  .fin-filters > .fin-grow { flex-basis: 100%; max-width: none; }
+}
+@media (max-width: 768px) {
+  table.fin-report { min-width: 0; }
+  .fin-report tr > :is(th, td):nth-child(2), .fin-report tr > :is(th, td):nth-child(6) { display: none; }
+  .fin-report :is(th, td) { padding: 9px 8px; }
+}
