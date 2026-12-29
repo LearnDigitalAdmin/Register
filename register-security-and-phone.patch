@@ -1,0 +1,885 @@
+diff --git a/firestore.rules b/firestore.rules
+index 5afc657..d0e2152 100644
+--- a/firestore.rules
++++ b/firestore.rules
+@@ -26,25 +26,36 @@ service cloud.firestore {
+     function myAssignedClasses() {
+       return myProfile().get('assignedClasses', []);
+     }
++    // The profile alone is not proof: the school record must name this user as its admin.
+     function isSchoolAdminOf(schoolId) {
+-      return isSignedIn() && myRole() == 'schoolAdmin' && mySchoolId() == schoolId;
++      return isSignedIn() && myRole() == 'schoolAdmin' && mySchoolId() == schoolId &&
++        get(/databases/$(database)/documents/schools/$(schoolId)).data.adminUid == request.auth.uid;
++    }
++    // A teacher who moved schools has no access until the new admin assigns a class.
++    function isActiveTeacherOf(schoolId) {
++      return isSignedIn() && myRole() == 'teacherAdmin' && mySchoolId() == schoolId && myProfile().get('pendingClass', false) != true;
++    }
++    function changed() {
++      return request.resource.data.diff(resource.data).affectedKeys();
++    }
++    function sameSchool() {
++      return request.resource.data.schoolId == resource.data.schoolId;
+     }
+     function isTeacherOf(schoolId, classCode) {
+-      return isSignedIn() && myRole() == 'teacherAdmin' && mySchoolId() == schoolId &&
++      return isActiveTeacherOf(schoolId) &&
+         (myAssignedClasses().size() == 0 || classCode in myAssignedClasses());
+     }
+     // Any signed-in member (admin or teacher) of a school — used where access isn't class-scoped
+     // (e.g. messaging, which can target a single class or the whole school).
+     function isSchoolMember(schoolId) {
+-      return isSchoolAdminOf(schoolId) || (isSignedIn() && myRole() == 'teacherAdmin' && mySchoolId() == schoolId);
++      return isSchoolAdminOf(schoolId) || isActiveTeacherOf(schoolId);
+     }
+     function hasClassAccess(schoolId, classCode) {
+       return isSchoolAdminOf(schoolId) || isTeacherOf(schoolId, classCode);
+     }
+ 
+     match /phone_index/{phone} {
+-      allow read: if request.auth != null;
+-      allow write: if request.auth != null;
++      allow read, write: if false;   // retired: exposed emails and could be overwritten
+     }
+     // Doc id = KNEC code. `resource == null` only when the code has never been
+     // registered, so this also rejects a second school trying to claim the same code.
+@@ -52,8 +63,10 @@ service cloud.firestore {
+       // Public read: a prospective teacher looks a school up by its KNEC code (name, level,
+       // boarding type) on the "Find School" step of signup, before they have an account.
+       allow read: if true;
+-      allow write: if request.auth != null &&
+-        (resource == null || resource.data.adminUid == request.auth.uid);
++      allow create: if isSignedIn() && request.resource.data.adminUid == request.auth.uid;
++      allow update: if isSignedIn() && resource.data.adminUid == request.auth.uid &&
++        !changed().hasAny(['adminUid', 'supportAgents', 'id', 'knecCode']);
++      allow delete: if false;
+     }
+     // One classStructures doc per school (doc id = KNEC code). Only that school's admin may write.
+     // NOTE: the `schools/{schoolId}` doc must exist (and have adminUid set to the caller) BEFORE
+@@ -69,8 +82,10 @@ service cloud.firestore {
+     // Same ordering requirement as classStructures above: `schools/{schoolId}` must exist first.
+     match /academicYears/{yearId} {
+       allow read: if request.auth != null;
+-      allow create, update: if request.auth != null &&
+-        get(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)).data.adminUid == request.auth.uid;
++      allow create: if isSchoolAdminOf(request.resource.data.schoolId) ||
++        (isSignedIn() && get(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)).data.adminUid == request.auth.uid);
++      allow update: if sameSchool() &&
++        get(/databases/$(database)/documents/schools/$(resource.data.schoolId)).data.adminUid == request.auth.uid;
+       allow delete: if false;
+     }
+     // Saved column-mapping preset per school for the bulk student importer (doc id = schoolId).
+@@ -88,8 +103,8 @@ service cloud.firestore {
+       allow create: if hasClassAccess(request.resource.data.schoolId, request.resource.data.classCode);
+       // Update: need access via the class the student is currently in OR the class they're
+       // moving to, so a transfer/internal-move by an authorised teacher/admin isn't blocked.
+-      allow update: if hasClassAccess(resource.data.schoolId, resource.data.classCode) ||
+-                       hasClassAccess(request.resource.data.schoolId, request.resource.data.classCode);
++      allow update: if sameSchool() && (hasClassAccess(resource.data.schoolId, resource.data.classCode) ||
++                       hasClassAccess(request.resource.data.schoolId, request.resource.data.classCode));
+       allow delete: if false; // never delete a student record — preserves history
+     }
+     // References a student + academic year rather than being embedded on the student doc,
+@@ -97,8 +112,8 @@ service cloud.firestore {
+     match /enrolments/{id} {
+       allow read: if resource != null && isSchoolMember(resource.data.schoolId);
+       allow create: if hasClassAccess(request.resource.data.schoolId, request.resource.data.classCode);
+-      allow update: if hasClassAccess(resource.data.schoolId, resource.data.classCode) ||
+-                       hasClassAccess(request.resource.data.schoolId, request.resource.data.classCode);
++      allow update: if sameSchool() && (hasClassAccess(resource.data.schoolId, resource.data.classCode) ||
++                       hasClassAccess(request.resource.data.schoolId, request.resource.data.classCode));
+       allow delete: if false; // enrolments are closed out (status change), never deleted
+     }
+     // Dedup/sibling/ghost-student conflicts, flagged by the scanSchoolForConflicts and
+@@ -123,13 +138,13 @@ service cloud.firestore {
+     match /attendance/{id} {
+       allow read:   if hasClassAccess(resource.data.schoolId, resource.data.classCode);
+       allow create: if hasClassAccess(request.resource.data.schoolId, request.resource.data.classCode);
+-      allow update: if hasClassAccess(resource.data.schoolId, resource.data.classCode);
++      allow update: if sameSchool() && hasClassAccess(resource.data.schoolId, resource.data.classCode);
+       allow delete: if false; // attendance history is never deleted, including across transfers
+     }
+     match /registers/{id} {
+       allow read:   if hasClassAccess(resource.data.schoolId, resource.data.classCode);
+       allow create: if hasClassAccess(request.resource.data.schoolId, request.resource.data.classCode);
+-      allow update: if hasClassAccess(resource.data.schoolId, resource.data.classCode);
++      allow update: if sameSchool() && hasClassAccess(resource.data.schoolId, resource.data.classCode);
+       allow delete: if false;
+     }
+     match /messages/{id} {
+@@ -159,6 +174,7 @@ service cloud.firestore {
+         (isSignedIn() && myRole() == 'teacherAdmin' && mySchoolId() == request.resource.data.schoolId &&
+          request.auth.uid == request.resource.data.teacherUid &&
+          request.resource.data.assignedBy == request.auth.uid &&
++         request.resource.data.classCode in myAssignedClasses() &&
+          request.resource.data.active == true);
+       // Admin can update (re-assign) at their own school. A teacher may ONLY deactivate their
+       // own assignment (as part of a self-service school transfer) — never reactivate one,
+@@ -191,7 +207,8 @@ service cloud.firestore {
+     // by design; only the graduating school's admin can create it, and it's never editable or
+     // deletable afterward, since it's a permanent record.
+     match /archivedStudents/{id} {
+-      allow read: if true;
++      allow get: if true;
++      allow list: if isSignedIn();
+       allow create: if request.auth != null &&
+         get(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)).data.adminUid == request.auth.uid;
+       allow update, delete: if false;
+@@ -202,10 +219,28 @@ service cloud.firestore {
+     // except a schoolAdmin may also update a teacherAdmin's profile within their own school
+     // (needed for assigning/removing classes and teacher transfers).
+     match /users/{userId} {
+-      allow read: if isSignedIn();
+-      allow create: if isOwner(userId);
+-      allow update: if isOwner(userId) ||
+-        (isSignedIn() && myRole() == 'schoolAdmin' && resource.data.schoolId == mySchoolId());
++      allow read: if isOwner(userId) || (isSignedIn() && resource.data.schoolId == mySchoolId());
++
++      // Role, school and token balance are what everything else trusts, so they are fixed at creation.
++      allow create: if isOwner(userId) && request.resource.data.uid == userId &&
++        ((request.resource.data.role == 'schoolAdmin' &&
++          get(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)).data.adminUid == userId &&
++          request.resource.data.messageTokens <= 50) ||
++         (request.resource.data.role == 'teacherAdmin' &&
++          exists(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)) &&
++          request.resource.data.messageTokens == 0 &&
++          request.resource.data.assignedClasses.size() == 1));
++
++      allow update: if
++        // Own harmless fields.
++        (isOwner(userId) && changed().hasOnly(['lastActiveClass', 'displayName'])) ||
++        // A teacher moving school: lands with no class and no access.
++        (isOwner(userId) && resource.data.role == 'teacherAdmin' &&
++         changed().hasOnly(['schoolId', 'schoolName', 'assignedClasses', 'classCode', 'lastActiveClass', 'pendingClass']) &&
++         request.resource.data.pendingClass == true && request.resource.data.assignedClasses.size() == 0) ||
++        // The school's admin managing its teachers. Never tokens, role or school.
++        (isSchoolAdminOf(resource.data.schoolId) && resource.data.role == 'teacherAdmin' &&
++         changed().hasOnly(['assignedClasses', 'classCode', 'lastActiveClass', 'pendingClass', 'displayName', 'phone']));
+       allow delete: if false;
+     }
+ 
+diff --git a/functions/src/auth/phoneOtp.ts b/functions/src/auth/phoneOtp.ts
+new file mode 100644
+index 0000000..2c06ba8
+--- /dev/null
++++ b/functions/src/auth/phoneOtp.ts
+@@ -0,0 +1,89 @@
++// Phone sign-up / sign-in with our own SMS (HostPinnacle, our sender ID) and Firebase custom tokens. Same design as PAY:
++// only a keyed hash of the code is stored, it lives 5 minutes, allows 5 guesses, and sending is rate limited.
++import * as admin from "firebase-admin";
++import * as crypto from "crypto";
++import { onCall, HttpsError } from "firebase-functions/https";
++import { defineSecret } from "firebase-functions/params";
++import { sendHostPinnacleSms, HP_SMS_USERID, HP_SMS_PASSWORD, HP_SMS_APIKEY, HP_SMS_SENDERID } from "../smsSender";
++
++const OTP_PEPPER = defineSecret("OTP_PEPPER");
++const SECRETS = [OTP_PEPPER, HP_SMS_USERID, HP_SMS_PASSWORD, HP_SMS_APIKEY, HP_SMS_SENDERID];
++const OPTS = { region: "africa-south1", cors: true, maxInstances: 10, secrets: SECRETS };
++const HOUR = 3_600_000;
++const LIMIT = { ttl: 5 * 60_000, cooldown: 60_000, attempts: 5, perPhone: 5, perIp: 20, perDay: 2000 };
++
++const hmac = (v: string) => crypto.createHmac("sha256", OTP_PEPPER.value()).update(v).digest("hex");
++function cleanPhone(raw: unknown): string {
++  const p = String(raw ?? "").replace(/[\s()-]/g, "").replace(/^(\+?254|0)/, "");
++  if (!/^[17]\d{8}$/.test(p)) throw new HttpsError("invalid-argument", "Enter a valid Kenyan mobile number, for example 0712 345 678.");
++  return `+254${p}`;
++}
++
++export const sendPhoneOtp = onCall(OPTS, async (req) => {
++  const phone = cleanPhone(req.data?.phone);
++  const db = admin.firestore();
++  const now = Date.now();
++  const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
++  const ip = String(req.rawRequest?.ip || "unknown");
++  const ch = db.collection("authOtp").doc(`ph_${hmac(phone)}`);
++  const ipRef = db.collection("authOtp").doc(`ip_${hmac(ip).slice(0, 32)}_${Math.floor(now / HOUR)}`);
++  const day = db.collection("authOtp").doc(`day_${new Date(now).toISOString().slice(0, 10)}`);
++
++  await db.runTransaction(async (tx) => {
++    const [c, i, d] = await Promise.all([tx.get(ch), tx.get(ipRef), tx.get(day)]);
++    const fresh = now - (c.get("windowStart") || 0) < HOUR;
++    const count = fresh ? c.get("windowCount") || 0 : 0;
++    if (now - (c.get("lastSentAt") || 0) < LIMIT.cooldown) throw new HttpsError("resource-exhausted", "Please wait a minute before asking for another code.");
++    if (count >= LIMIT.perPhone || (i.get("count") || 0) >= LIMIT.perIp) throw new HttpsError("resource-exhausted", "Too many codes requested. Please try again in an hour.");
++    if ((d.get("count") || 0) >= LIMIT.perDay) throw new HttpsError("unavailable", "Verification is temporarily unavailable.");
++    tx.set(ch, { codeHash: hmac(`${phone}:${code}`), expiresAt: now + LIMIT.ttl, attempts: 0, lastSentAt: now, windowStart: fresh ? c.get("windowStart") : now, windowCount: count + 1 });
++    tx.set(ipRef, { count: admin.firestore.FieldValue.increment(1) }, { merge: true });
++    tx.set(day, { count: admin.firestore.FieldValue.increment(1) }, { merge: true });
++  });
++
++  const sent = await sendHostPinnacleSms({ mobile: phone.slice(1), duplicateCheck: false,
++    message: `Your Shule Yangu code is ${code}. It expires in 5 minutes. Never share this code.` });
++  if (!sent.success) {
++    await ch.set({ codeHash: null, lastSentAt: 0 }, { merge: true });
++    throw new HttpsError("unavailable", "We could not send the SMS. Please try again.");
++  }
++  return { ok: true };
++});
++
++/** mode: "login" (existing phone account), "signup" (new account) or "link" (add a verified phone to the signed-in account). */
++export const verifyPhoneOtp = onCall(OPTS, async (req) => {
++  const phone = cleanPhone(req.data?.phone);
++  const code = String(req.data?.code ?? "").replace(/\D/g, "");
++  const mode = String(req.data?.mode);
++  if (code.length !== 6 || !["login", "signup", "link"].includes(mode)) throw new HttpsError("invalid-argument", "Enter the 6-digit code.");
++  if (mode === "link" && !req.auth) throw new HttpsError("unauthenticated", "Sign in first.");
++
++  const db = admin.firestore();
++  const ch = db.collection("authOtp").doc(`ph_${hmac(phone)}`);
++  // The result is returned, not thrown, so a wrong guess is still counted.
++  const ok = await db.runTransaction(async (tx) => {
++    const c = await tx.get(ch);
++    const hash = c.get("codeHash");
++    if (!hash || c.get("expiresAt") < Date.now() || c.get("attempts") >= LIMIT.attempts) return false;
++    const match = crypto.timingSafeEqual(Buffer.from(hmac(`${phone}:${code}`), "hex"), Buffer.from(String(hash), "hex"));
++    tx.update(ch, match ? { codeHash: null } : { attempts: (c.get("attempts") || 0) + 1 });
++    return match;
++  });
++  if (!ok) throw new HttpsError("permission-denied", "That code is wrong or has expired.");
++
++  const auth = admin.auth();
++  const existing = await auth.getUserByPhoneNumber(phone).catch((e) => { if (e.code === "auth/user-not-found") return null; throw e; });
++
++  if (mode === "link") {
++    if (existing && existing.uid !== req.auth!.uid) throw new HttpsError("already-exists", "That number already belongs to another account.");
++    await auth.updateUser(req.auth!.uid, { phoneNumber: phone });
++    return { token: null };
++  }
++  // Only numbers proven by a code are linked to accounts, so a number typed wrongly at signup never grants access.
++  if (mode === "login" && !existing) throw new HttpsError("not-found", "This number is not verified on any account. Sign in with your email, then verify your phone.");
++  if (mode === "signup" && existing && (await db.doc(`users/${existing.uid}`).get()).exists) {
++    throw new HttpsError("already-exists", "An account already uses this number. Sign in instead.");
++  }
++  const uid = existing?.uid ?? (await auth.createUser({ phoneNumber: phone })).uid;
++  return { token: await auth.createCustomToken(uid) };
++});
+diff --git a/functions/src/fees/feeCallables.ts b/functions/src/fees/feeCallables.ts
+index 784b189..4b221c5 100644
+--- a/functions/src/fees/feeCallables.ts
++++ b/functions/src/fees/feeCallables.ts
+@@ -103,6 +103,10 @@ export const saveSettlementAccount = onCall(
+   { ...OPTS, secrets: [REGISTER_SECRETS_BUNDLE, HP_SMS_USERID, HP_SMS_PASSWORD, HP_SMS_APIKEY, HP_SMS_SENDERID] },
+   async (request: Req) => {
+     const caller = await requireSchoolAdmin(request.auth);
++    // Changing where fee money is paid needs a fresh sign-in.
++    if (Date.now() / 1000 - Number((request.auth as any)?.token?.auth_time || 0) > 1800) {
++      throw new HttpsError("failed-precondition", "For your security, sign out and sign in again before changing the payout account.");
++    }
+     const bankCode = str(request.data?.bankCode, 2, 20, "Bank");
+     if (!/^[A-Za-z0-9_-]+$/.test(bankCode)) bad("Choose a bank from the list.");
+     const accountNumber = str(request.data?.accountNumber, 4, 20, "Account number").replace(/\s+/g, "");
+diff --git a/functions/src/index.ts b/functions/src/index.ts
+index 10be35b..0be7c9b 100644
+--- a/functions/src/index.ts
++++ b/functions/src/index.ts
+@@ -46,15 +46,9 @@ interface SendSmsRequest {
+   duplicateCheck?: boolean;
+   schoolId:        string;
+   schoolName:      string;
++  kind?:           "tokenWarning";
+ }
+  
+-interface SendSmsResponse {
+-  success:        boolean;
+-  message:        string;
+-  reference:      string;
+-  recipientCount: number;
+-  raw?:           unknown;
+-}
+  
+ // ─── Utils ────────────────────────────────────────────────────────────────────
+ // normalizeSmsPhone, sanitizeSmsText, containsLink, and sendHostPinnacleSms are now
+@@ -71,98 +65,63 @@ export const sendSms = onCall(
+     cors:           true,
+     secrets:        [HP_SMS_USERID, HP_SMS_PASSWORD, HP_SMS_APIKEY, HP_SMS_SENDERID],
+   },
+-  async (request: CallableRequest<SendSmsRequest>): Promise<SendSmsResponse> => {
+-    if (!request.auth) {
+-      throw new HttpsError("unauthenticated", "User must be authenticated.");
+-    }
+- 
++  async (request: CallableRequest<SendSmsRequest>) => {
++    if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated.");
+     const userId = request.auth.uid;
+-    const { phone, message, senderId, duplicateCheck, schoolId, schoolName } = request.data;
+- 
+-    if (!phone || (Array.isArray(phone) && phone.length === 0) || !message?.trim() || !schoolId) {
+-      throw new HttpsError("invalid-argument", "phone, message, and schoolId are required.");
++    const { phone, message, schoolId, schoolName, kind } = request.data;
++
++    const userRef = db.doc(`users/${userId}`);
++    const user = (await userRef.get()).data();
++    if (!user || !schoolId || user.schoolId !== schoolId || user.pendingClass === true || !["schoolAdmin", "teacherAdmin"].includes(user.role)) {
++      throw new HttpsError("permission-denied", "You can only send messages for your own school.");
+     }
+- 
+-    // Normalise to array, deduplicate, then join for HostPinnacle bulk format
+-    const rawPhones       = Array.isArray(phone) ? phone : [phone];
+-    const normalizedPhones = [...new Set(rawPhones.map(normalizeSmsPhone))];
+-    const mobileParam     = normalizedPhones.join(",");
+- 
+-    const sanitizedMessage = sanitizeSmsText(message);
+- 
+-    if (!sanitizedMessage) {
+-      throw new HttpsError("invalid-argument", "Message is empty after sanitisation.");
++    if (user.role === "schoolAdmin" && (await db.doc(`schools/${schoolId}`).get()).get("adminUid") !== userId) {
++      throw new HttpsError("permission-denied", "You can only send messages for your own school.");
+     }
+ 
+-    if (containsLink(sanitizedMessage)) {
+-      throw new HttpsError(
+-        "invalid-argument",
+-        "Links are not allowed in parent messages. Remove any URLs and try again.",
+-      );
++    const warning = kind === "tokenWarning";
++    let raw: string[];
++    let text: string;
++    if (warning) {
++      // Free, so fixed wording, to the sender's own number, once a day.
++      const day = db.doc(`smsWarnings/${userId}_${new Date().toISOString().slice(0, 10)}`);
++      await day.create({ at: Date.now() }).catch(() => { throw new HttpsError("resource-exhausted", "Warning already sent today."); });
++      raw = [String(user.phone || "")];
++      text = "Shule Yangu: your register was saved but parents were NOT notified because you are out of SMS tokens. Please top up.";
++    } else {
++      raw = Array.isArray(phone) ? phone : [phone];
++      text = sanitizeSmsText(String(message || ""));
+     }
+- 
+-    const reference = `SMS_${userId}_${Date.now()}`;
+-    const logRef    = db.collection("sms-logs").doc(reference);
+- 
+-    await logRef.set({
+-      reference,
+-      userId,
+-      schoolId,
+-      schoolName:     schoolName || null,
+-      phones:         normalizedPhones,
+-      recipientCount: normalizedPhones.length,
+-      message:        sanitizedMessage,
+-      senderId:       senderId || HP_SMS_SENDERID.value(),
+-      status:         "pending",
+-      createdAt:      admin.firestore.FieldValue.serverTimestamp(),
+-      updatedAt:      admin.firestore.FieldValue.serverTimestamp(),
+-    });
+- 
+-    const result = await sendHostPinnacleSms({
+-      mobile:         mobileParam,
+-      message:        sanitizedMessage,
+-      senderId,
+-      duplicateCheck,
++
++    const numbers = [...new Set(raw.map((p) => normalizeSmsPhone(String(p || ""))).filter((p) => /^254[17]\d{8}$/.test(p)))];
++    if (!numbers.length || numbers.length > 3000 || !text) throw new HttpsError("invalid-argument", "A valid phone number and message are required.");
++    if (containsLink(text)) throw new HttpsError("invalid-argument", "Links are not allowed in parent messages. Remove any URLs and try again.");
++
++    // Charge first, in a transaction, so parallel sends cannot spend the same tokens. Refunded if the provider refuses.
++    const cost = warning ? 0 : Math.ceil(text.length / 140) * numbers.length;
++    await db.runTransaction(async (tx) => {
++      const balance = (await tx.get(userRef)).get("messageTokens") || 0;
++      if (balance < cost) throw new HttpsError("failed-precondition", `Insufficient tokens. Need ${cost}, available ${balance}.`);
++      if (cost) tx.update(userRef, { messageTokens: balance - cost });
+     });
+- 
+-    await logRef.update({
+-      status:    result.success ? "sent" : "failed",
+-      raw:       result.raw   ?? null,
+-      error:     result.error ?? null,
+-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
++
++    const reference = `SMS_${userId}_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
++    const logRef = db.collection("sms-logs").doc(reference);
++    await logRef.set({
++      reference, userId, schoolId, schoolName: schoolName || null, phones: numbers, recipientCount: numbers.length,
++      message: text, tokensUsed: cost, status: "pending", createdAt: admin.firestore.FieldValue.serverTimestamp(),
+     });
+- 
++
++    const result = await sendHostPinnacleSms({ mobile: numbers.join(","), message: text });
++    await logRef.update({ status: result.success ? "sent" : "failed", raw: result.raw ?? null, error: result.error ?? null });
+     if (!result.success) {
++      if (cost) await userRef.update({ messageTokens: admin.firestore.FieldValue.increment(cost) });
+       console.error(`SMS failed [${reference}]:`, result.error);
+-      throw new HttpsError("internal", `SMS delivery failed: ${result.error || "Unknown error"}`);
++      throw new HttpsError("internal", "SMS delivery failed. Your tokens were not charged.");
+     }
+- 
+-    console.log(`SMS sent [${reference}] → ${normalizedPhones.length} recipient(s)`);
+- 
+-    return {
+-      success:        true,
+-      message:        `SMS sent to ${normalizedPhones.length} recipient(s).`,
+-      reference,
+-      recipientCount: normalizedPhones.length,
+-      raw:            result.raw,
+-    };
++    return { success: true, message: `SMS sent to ${numbers.length} recipient(s).`, reference, recipientCount: numbers.length, tokensUsed: cost };
+   },
+ );
+- 
+-
+-
+-
+-
+-
+-
+-
+-
+-
+-
+-
+-
+-
+-
+ 
+ 
+ interface ChargeSmsTopUpRequest {
+@@ -200,7 +159,13 @@ export const chargeSmsTopUp = onCall({
+     const userId = request.auth.uid;
+     const email = request.auth.token.email || `${userId}@myregister.co.ke`; // fallback to userId;
+  
+-    const { phone, tokens, tier, schoolId, schoolName } = request.data;
++    const { phone, tokens, schoolId, schoolName } = request.data;
++    if (!Number.isInteger(tokens) || tokens < 1 || tokens > 100000 || typeof schoolId !== "string" || !schoolId) {
++      throw new HttpsError("invalid-argument", "Choose a whole number of tokens.");
++    }
++    // Never trust a client's price tier. Same thresholds as getSmsTier in the app.
++    const enrolled = (await db.collection("students").where("schoolId", "==", schoolId).count().get()).data().count;
++    const tier: "small" | "medium" | "large" = enrolled <= 100 ? "small" : enrolled <= 300 ? "medium" : "large";
+  
+     // Server-side re-derive amount so the client can't fake a lower price
+     const expectedKes = Math.round(tokens * KES_RATE_PER_TOKEN[tier] * 100) / 100;
+@@ -326,3 +291,4 @@ export const chargeSmsTopUp = onCall({
+ export { addSupportAgent, removeSupportAgent, listSupportAgents } from "./supportAgents";
+ export { createDeskRequest, listDeskRequests } from "./deskRequests";
+ export { deskdelegate } from "./deskDelegate";
++export { sendPhoneOtp, verifyPhoneOtp } from "./auth/phoneOtp";
+diff --git a/src/AuthContext.tsx b/src/AuthContext.tsx
+index a717f19..a7cdfc5 100644
+--- a/src/AuthContext.tsx
++++ b/src/AuthContext.tsx
+@@ -115,7 +115,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
+       if (!schoolId) throw new Error('Find your school before signing up.');
+     }
+ 
+-    const cred = await createUserWithEmailAndPassword(auth, email, password);
++    // With an email: email and password. Without: the wizard has already signed this phone in with an SMS code.
++    let cred: { user: User };
++    if (email) {
++      cred = await createUserWithEmailAndPassword(auth, email, password);
++    } else {
++      if (!auth.currentUser?.phoneNumber) throw new Error('Verify your phone number first.');
++      cred = { user: auth.currentUser };
++    }
+     await updateProfile(cred.user, { displayName });
+ 
+     if (role === 'schoolAdmin') {
+@@ -207,24 +214,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
+       await setDoc(doc(db, 'teacherAssignments', id), assignment);
+     }
+ 
+-    if (phone) {
+-      const normalised = normalisePhone(phone);
+-      await setDoc(doc(db, 'phone_index', normalised), {
+-        uid: cred.user.uid, email,
+-      });
+-    }
+-
+     setUserProfile(profile);
+   }
+ 
+   async function signIn(emailOrPhone: string, password: string) {
+-    let email = emailOrPhone;
+-    if (!emailOrPhone.includes('@')) {
+-      const normalised = normalisePhone(emailOrPhone);
+-      const snap = await getDoc(doc(db, 'phone_index', normalised));
+-      if (!snap.exists()) throw new Error('No account found for this phone number.');
+-      email = snap.data().email;
+-    }
++    const email = emailOrPhone;
++    if (!email.includes('@')) throw new Error('For a phone number, use "Sign in with SMS code".');
+     await signInWithEmailAndPassword(auth, email, password);
+   }
+ 
+diff --git a/src/components/PhoneCode.tsx b/src/components/PhoneCode.tsx
+new file mode 100644
+index 0000000..1b1160a
+--- /dev/null
++++ b/src/components/PhoneCode.tsx
+@@ -0,0 +1,43 @@
++// Send a code by SMS (our sender ID) and verify it. "login" and "signup" sign in with a custom token; "link" adds the phone to this account.
++import { useState } from 'react';
++import { getFunctions, httpsCallable } from 'firebase/functions';
++import { signInWithCustomToken } from 'firebase/auth';
++import { auth } from '../firebase';
++
++const call = <I, O>(name: string) => httpsCallable<I, O>(getFunctions(undefined, 'africa-south1'), name);
++
++export default function PhoneCode({ phone, mode, onVerified }: { phone: string; mode: 'login' | 'signup' | 'link'; onVerified: () => void | Promise<void> }) {
++  const [code, setCode] = useState('');
++  const [sent, setSent] = useState(false);
++  const [busy, setBusy] = useState(false);
++  const [error, setError] = useState('');
++
++  async function run(step: () => Promise<void>) {
++    setBusy(true); setError('');
++    try { await step(); }
++    catch (e: any) { setError(e?.message || 'Something went wrong. Try again.'); }
++    finally { setBusy(false); }
++  }
++  const send = () => run(async () => { await call<{ phone: string }, unknown>('sendPhoneOtp')({ phone }); setSent(true); });
++  const verify = () => run(async () => {
++    const res = await call<{ phone: string; code: string; mode: string }, { token: string | null }>('verifyPhoneOtp')({ phone, code, mode });
++    if (res.data.token) await signInWithCustomToken(auth, res.data.token);
++    await onVerified();
++  });
++
++  return (
++    <div style={{ marginBottom: 12 }}>
++      {error && <div className="error-msg" role="alert">{error}</div>}
++      {sent && (
++        <input className="form-input" style={{ marginBottom: 8 }} inputMode="numeric" autoComplete="one-time-code" maxLength={6}
++          aria-label="6-digit code" placeholder="6-digit code" value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))}
++          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); if (code.length === 6) verify(); } }} />
++      )}
++      <button type="button" className="btn-primary" style={{ width: '100%', justifyContent: 'center', padding: 13 }}
++        disabled={busy || !phone.trim() || (sent && code.length !== 6)} onClick={sent ? verify : send}>
++        {busy ? 'Please wait…' : sent ? 'Verify code' : 'Send code by SMS'}
++      </button>
++      {sent && <button type="button" onClick={send} disabled={busy} style={{ marginTop: 8, background: 'none', border: 0, color: 'var(--mint)', cursor: 'pointer' }}>Send a new code</button>}
++    </div>
++  );
++}
+diff --git a/src/components/SignupWizard.tsx b/src/components/SignupWizard.tsx
+index f0ebdc7..1c809aa 100644
+--- a/src/components/SignupWizard.tsx
++++ b/src/components/SignupWizard.tsx
+@@ -8,6 +8,8 @@
+  * focused steps, with the school-structure step skipped entirely for a joining
+  * teacher (they don't set any of that up).
+  */
++import PhoneCode from './PhoneCode';
++import { auth } from '../firebase';
+ import React, { useState } from 'react';
+ import {
+   BoardingType, BOARDING_TYPE_LABELS, Curriculum, CURRICULUM_LEVELS, SchoolLevel,
+@@ -116,7 +118,6 @@ export default function SignupWizard({ signUp, onSuccess, onSwitchToLogin }: Pro
+   function validateStep(i: number): string | null {
+     if (i === 0) {
+       if (!suName.trim()) return 'Enter your name.';
+-      if (!suEmail.trim()) return 'Please provide an email address.';
+       if (!isSafaricomPhone(suPhone)) return 'Enter a valid Safaricom phone number (e.g. 0722 123 456) — it\'s used for daily register reminders.';
+     }
+     if (i === 1) {
+@@ -147,10 +148,15 @@ export default function SignupWizard({ signUp, onSuccess, onSwitchToLogin }: Pro
+     setStep(s => Math.max(s - 1, 0));
+   }
+ 
+-  async function handleSubmit(e: React.FormEvent) {
++  function handleSubmit(e: React.FormEvent) {
+     e.preventDefault();
++    if (!suEmail.trim()) return;   // phone accounts submit after the SMS code
+     if (suPw !== suPw2) { setError('Passwords do not match.'); return; }
+     if (suPw.length < 6) { setError('Password must be at least 6 characters.'); return; }
++    createAccount();
++  }
++
++  async function createAccount() {
+ 
+     setError('');
+     setLoading(true);
+@@ -245,9 +251,9 @@ export default function SignupWizard({ signUp, onSuccess, onSwitchToLogin }: Pro
+           </div>
+ 
+           <div className="form-group">
+-            <label className="form-label" style={labelStyle}>Email Address</label>
++            <label className="form-label" style={labelStyle}>Email Address (optional: leave blank to use your phone)</label>
+             <input className="form-input" style={inputStyle}
+-              type="email" placeholder="you@school.ke" value={suEmail} onChange={e => setSuEmail(e.target.value)} required />
++              type="email" placeholder="you@school.ke" value={suEmail} onChange={e => setSuEmail(e.target.value)} />
+           </div>
+ 
+           <div className="form-group">
+@@ -459,7 +465,14 @@ export default function SignupWizard({ signUp, onSuccess, onSwitchToLogin }: Pro
+       )}
+ 
+       {/* ── Final step: Password ─────────────────────────────────────────── */}
+-      {isPasswordStep && (
++      {isPasswordStep && !suEmail.trim() && (
++        <>
++          <p style={{ fontSize: 13, color: 'rgba(255,255,255,.6)', marginBottom: 12 }}>We will send a code to {suPhone} to create your account.</p>
++          <PhoneCode phone={suPhone} mode="signup" onVerified={createAccount} />
++          {auth.currentUser?.phoneNumber && <button type="button" className="btn-secondary" disabled={loading} onClick={createAccount}>Retry creating account</button>}
++        </>
++      )}
++      {isPasswordStep && suEmail.trim() && (
+         <>
+           <div className="form-group">
+             <label className="form-label" style={labelStyle}>Password</label>
+@@ -487,9 +500,9 @@ export default function SignupWizard({ signUp, onSuccess, onSwitchToLogin }: Pro
+             ← Back
+           </button>
+         )}
+-        <button className="btn-primary" type="submit" disabled={loading} style={{ flex: step > 0 ? 2 : 1, justifyContent: 'center', padding: 15, fontSize: 15 }}>
++        {!(isPasswordStep && !suEmail.trim()) && <button className="btn-primary" type="submit" disabled={loading} style={{ flex: step > 0 ? 2 : 1, justifyContent: 'center', padding: 15, fontSize: 15 }}>
+           {isPasswordStep ? (loading ? 'Creating account…' : 'Create Free Account →') : 'Continue →'}
+-        </button>
++        </button>}
+       </div>
+ 
+       <div style={{ marginTop: 20, padding: 14, background: 'rgba(255,255,255,.04)', border: '1px solid rgba(255,255,255,.08)', borderRadius: 10, fontSize: 13, color: 'rgba(255,255,255,.4)', lineHeight: 1.6 }}>
+diff --git a/src/pages/AppDashboard.tsx b/src/pages/AppDashboard.tsx
+index c3391e0..4a600a2 100644
+--- a/src/pages/AppDashboard.tsx
++++ b/src/pages/AppDashboard.tsx
+@@ -35,6 +35,7 @@ import TermlyReportModal from '../components/TermlyReportModal';
+ import WeeklyReportModal from '../components/WeeklyReportModal';
+ import ClassSwitcher from '../components/ClassSwitcher';
+ import MobileNav from '../components/MobileNav';
++import PhoneCode from '../components/PhoneCode';
+ import NavIcon from '../components/NavIcon';
+ import { useBrand } from '../useBrand';
+ import TransferDialog from '../components/TransferDialog';
+@@ -897,6 +898,12 @@ export default function AppDashboard() {
+               <button className="btn-primary" onClick={() => setPanel('register')}>📋 Open Today's Register</button>
+             </div>
+             <div className="page-body">
++              {user && !user.phoneNumber && userProfile.phone && (
++                <div className="card"><div className="card-body">
++                  <p style={{ marginBottom: 8 }}>Verify {userProfile.phone} to sign in with an SMS code.</p>
++                  <PhoneCode phone={userProfile.phone} mode="link" onVerified={async () => { await user.reload(); await refreshProfile(); toast('✅ Phone verified.'); }} />
++                </div></div>
++              )}
+               <div className="stats-grid">
+                 {[
+                   { label: 'Total Students', value: scopedStudents.length, sub: classCode, color: 'var(--ink)' },
+diff --git a/src/pages/AuthPage.tsx b/src/pages/AuthPage.tsx
+index 4925b6f..dbe6b39 100644
+--- a/src/pages/AuthPage.tsx
++++ b/src/pages/AuthPage.tsx
+@@ -4,6 +4,7 @@ import { useAuth } from '../AuthContext';
+ import SignupWizard from '../components/SignupWizard';
+ import ContactUs, { ContactButton } from '../components/ContactUs';
+ import { useBrand } from '../useBrand';
++import PhoneCode from '../components/PhoneCode';
+ 
+ type Tab = 'login' | 'signup';
+ 
+@@ -15,6 +16,8 @@ export default function AuthPage({ defaultTab = 'login' }: { defaultTab?: Tab })
+   const navigate = useNavigate();
+   const { signIn, signUp, resetPassword } = useAuth();
+   const [forgot, setForgot] = useState(false);
++  const [bySms, setBySms] = useState(false);
++  const [smsPhone, setSmsPhone] = useState('');
+   const [resetEmail, setResetEmail] = useState('');
+   const [sent, setSent] = useState(false);
+   useBrand('shule');
+@@ -105,7 +108,7 @@ export default function AuthPage({ defaultTab = 'login' }: { defaultTab?: Tab })
+           {/* Tabs */}
+           <div style={{ display: 'flex', gap: 4, background: 'rgba(255,255,255,.05)', borderRadius: 10, padding: 4, marginBottom: 32 }}>
+             {(['login', 'signup'] as Tab[]).map(t => (
+-              <button key={t} onClick={() => { setTab(t); setError(''); setForgot(false); }} style={{ flex: 1, padding: 10, border: 'none', borderRadius: 8, fontFamily: "'Sora',sans-serif", fontSize: 13, fontWeight: 600, cursor: 'pointer', background: tab === t ? 'var(--mint)' : 'transparent', color: tab === t ? 'var(--ink)' : 'rgba(255,255,255,.4)', transition: '.2s' }}>
++              <button key={t} onClick={() => { setTab(t); setError(''); setForgot(false); setBySms(false); }} style={{ flex: 1, padding: 10, border: 'none', borderRadius: 8, fontFamily: "'Sora',sans-serif", fontSize: 13, fontWeight: 600, cursor: 'pointer', background: tab === t ? 'var(--mint)' : 'transparent', color: tab === t ? 'var(--ink)' : 'rgba(255,255,255,.4)', transition: '.2s' }}>
+                 {t === 'login' ? 'Sign In' : 'Sign Up'}
+               </button>
+             ))}
+@@ -134,24 +137,32 @@ export default function AuthPage({ defaultTab = 'login' }: { defaultTab?: Tab })
+               )}
+               <button type="button" onClick={() => { setForgot(false); setError(''); }} style={{ marginTop: 16, width: '100%', background: 'none', border: 0, color: 'var(--mint)', cursor: 'pointer', fontWeight: 600 }}>Back to sign in</button>
+             </form>
++          ) : tab === 'login' && bySms ? (
++            <div>
++              <div style={{ fontSize: 22, fontWeight: 800, color: '#fff', marginBottom: 16 }}>Sign in with SMS code</div>
++              <input className="form-input" style={{ marginBottom: 12 }} type="tel" autoComplete="tel" aria-label="Phone number" placeholder="0722 123 456" value={smsPhone} onChange={e => setSmsPhone(e.target.value)} />
++              <PhoneCode phone={smsPhone} mode="login" onVerified={() => navigate('/app')} />
++              <button type="button" onClick={() => setBySms(false)} style={{ width: '100%', background: 'none', border: 0, color: 'var(--mint)', cursor: 'pointer', fontWeight: 600 }}>Use email and password</button>
++            </div>
+           ) : tab === 'login' ? (
+             <form onSubmit={handleLogin}>
+               <div style={{ fontSize: 26, fontWeight: 800, color: '#fff', marginBottom: 8, letterSpacing: -1 }}>Sign in</div>
+-              <div style={{ fontSize: 14, color: 'rgba(255,255,255,.4)', marginBottom: 28 }}>Use your email or Kenyan phone number</div>
++              <div style={{ fontSize: 14, color: 'rgba(255,255,255,.4)', marginBottom: 28 }}>Use your email, or an SMS code for your phone</div>
+ 
+               {error && <div className="error-msg">{error}</div>}
+ 
+               <div className="form-group">
+-                <label className="form-label" style={{ color: 'rgba(255,255,255,.5)' }}>Email or Phone</label>
++                <label className="form-label" style={{ color: 'rgba(255,255,255,.5)' }}>Email</label>
+                 <input className="form-input" style={{ background: 'rgba(255,255,255,.06)', border: '1px solid rgba(255,255,255,.1)', color: '#fff' }}
+-                  type="text" placeholder="admin@school.ke or 0722..." value={loginId} onChange={e => setLoginId(e.target.value)} required />
++                  type="text" placeholder="admin@school.ke" value={loginId} onChange={e => setLoginId(e.target.value)} required />
+               </div>
+               <div className="form-group">
+                 <label className="form-label" style={{ color: 'rgba(255,255,255,.5)' }}>Password</label>
+                 <input className="form-input" style={{ background: 'rgba(255,255,255,.06)', border: '1px solid rgba(255,255,255,.1)', color: '#fff' }}
+                   type="password" placeholder="••••••••" value={loginPw} onChange={e => setLoginPw(e.target.value)} required />
+               </div>
+-              <div style={{ textAlign: 'right', marginBottom: 8 }}>
++              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
++                <button type="button" onClick={() => { setError(''); setBySms(true); }} style={{ background: 'none', border: 0, padding: '6px 0', color: 'var(--mint)', cursor: 'pointer', fontWeight: 600 }}>Sign in with SMS code</button>
+                 <button type="button" onClick={openReset} style={{ background: 'none', border: 0, padding: '6px 0', color: 'var(--mint)', cursor: 'pointer', fontWeight: 600 }}>Forgot password?</button>
+               </div>
+               <button className="btn-primary" type="submit" disabled={loading} style={{ width: '100%', justifyContent: 'center', padding: 15, fontSize: 15, marginTop: 8 }}>
+diff --git a/src/services/messagingService.ts b/src/services/messagingService.ts
+index 7626db0..3131b9b 100644
+--- a/src/services/messagingService.ts
++++ b/src/services/messagingService.ts
+@@ -7,7 +7,7 @@
+  *   {schoolName}: {schoolPhone}
+  */
+ 
+-import { addDoc, collection, doc, updateDoc } from 'firebase/firestore';
++import { addDoc, collection, doc } from 'firebase/firestore';
+ import { getFunctions, httpsCallable } from 'firebase/functions';
+ import { db } from '../firebase';
+ import {
+@@ -174,12 +174,13 @@ export async function callSendSmsFunction(payload: {
+   schoolId: string;
+   schoolName: string;
+   type?: string;
+-}): Promise<{ success: boolean; reference?: string; error?: string }> {
++  kind?: 'tokenWarning';
++}): Promise<{ success: boolean; reference?: string; error?: string; tokensUsed?: number }> {
+   try {
+     const functions = getFunctions(undefined, 'africa-south1');
+     const sendSms   = httpsCallable<
+-      { phone: string | string[]; message: string; schoolId: string; schoolName: string },
+-      { success: boolean; reference: string; message: string }
++      { phone: string | string[]; message: string; schoolId: string; schoolName: string; kind?: 'tokenWarning' },
++      { success: boolean; reference: string; message: string; tokensUsed: number }
+     >(functions, 'sendSms');
+ 
+     const result = await sendSms({
+@@ -187,9 +188,10 @@ export async function callSendSmsFunction(payload: {
+       message:    payload.message,
+       schoolId:   payload.schoolId,
+       schoolName: payload.schoolName,
++      kind:       payload.kind,
+     });
+ 
+-    return { success: result.data.success, reference: result.data.reference };
++    return { success: result.data.success, reference: result.data.reference, tokensUsed: result.data.tokensUsed };
+   } catch (err: any) {
+     const msg = err?.message ?? 'Unknown error';
+     console.error('callSendSmsFunction error:', msg);
+@@ -235,6 +237,7 @@ export async function sendTokenWarning(params: {
+     message:    msg,
+     schoolId:   params.schoolId,
+     schoolName: params.schoolName,
++    kind:       'tokenWarning',
+   });
+ }
+ 
+@@ -320,7 +323,7 @@ export async function sendRegisterNotifications(params: {
+     };
+   }
+ 
+-  let sent = 0, failed = 0;
++  let sent = 0, failed = 0, tokensUsed = 0;
+   const BATCH = 5;
+ 
+   for (let i = 0; i < jobs.length; i += BATCH) {
+@@ -334,14 +337,9 @@ export async function sendRegisterNotifications(params: {
+         }),
+       ),
+     );
+-    results.forEach(r => { if (r.status === 'fulfilled' && r.value.success) sent++; else failed++; });
++    results.forEach(r => { if (r.status === 'fulfilled' && r.value.success) { sent++; tokensUsed += r.value.tokensUsed ?? 0; } else failed++; });
+   }
+ 
+-  const tokensUsed = Math.min(totalNeeded, sender.messageTokens);
+-  try {
+-    await updateDoc(doc(db, 'users', sender.uid), { messageTokens: sender.messageTokens - tokensUsed });
+-  } catch (_) {}
+-
+   const sample = sanitiseSmsText(jobs[0]?.message ?? '');
+   await logMessageToFirestore({
+     schoolId: sender.schoolId, sentBy: sender.displayName, type: 'attendance',
+@@ -407,13 +405,7 @@ export async function sendBroadcast(params: {
+ 
+   const sent       = result.success ? phones.length : 0;
+   const failed     = result.success ? 0 : phones.length;
+-  const tokensUsed = result.success ? Math.min(totalTokens, sender.messageTokens) : 0;
+-
+-  if (tokensUsed > 0) {
+-    try {
+-      await updateDoc(doc(db, 'users', sender.uid), { messageTokens: sender.messageTokens - tokensUsed });
+-    } catch (_) {}
+-  }
++  const tokensUsed = result.tokensUsed ?? 0;   // charged by the server
+ 
+   await logMessageToFirestore({
+     schoolId: sender.schoolId, sentBy: sender.displayName, type,
+diff --git a/src/services/teacherAssignmentService.ts b/src/services/teacherAssignmentService.ts
+index 0c2f8ce..518bacb 100644
+--- a/src/services/teacherAssignmentService.ts
++++ b/src/services/teacherAssignmentService.ts
+@@ -72,7 +72,7 @@ export async function assignTeacherToClass(params: {
+     const current = new Set(profile?.assignedClasses || (profile?.classCode ? [profile.classCode] : []));
+     current.add(classCode);
+     const assignedClasses = [...current];
+-    tx.update(userRef, { assignedClasses, classCode: assignedClasses[0] });
++    tx.update(userRef, { assignedClasses, classCode: assignedClasses[0], pendingClass: false });
+   });
+ 
+   return { id, schoolId, teacherUid, teacherName, classCode, assignedAt: now, assignedBy, active: true };
+@@ -101,6 +101,7 @@ export async function removeAssignment(params: {
+     tx.update(userRef, {
+       assignedClasses: remaining,
+       classCode: remaining[0] || null,
++      pendingClass: remaining.length === 0,   // an empty class list would otherwise mean the whole school
+       ...(profile?.lastActiveClass === classCode ? { lastActiveClass: remaining[0] || null } : {}),
+     });
+   });
+@@ -183,7 +184,7 @@ export async function transferTeacher(params: {
+       };
+       tx.set(doc(db, 'teacherAssignments', newId), assignment);
+     }
+-    tx.update(userRef, { assignedClasses: toClasses, classCode: toClasses[0], lastActiveClass: toClasses[0] });
++    tx.update(userRef, { assignedClasses: toClasses, classCode: toClasses[0], lastActiveClass: toClasses[0], pendingClass: false });
+ 
+     // 3. Swap each displaced occupant into the class the transferring teacher just vacated,
+     //    so no class and no teacher is left orphaned.
+@@ -202,7 +203,7 @@ export async function transferTeacher(params: {
+       const remaining = (occupantProfile?.assignedClasses || []).filter(c => c !== s.occupant.classCode);
+       remaining.push(s.intoClass);
+       tx.update(swapUserRefs[i], {
+-        assignedClasses: remaining, classCode: remaining[0], lastActiveClass: s.intoClass,
++        assignedClasses: remaining, classCode: remaining[0], lastActiveClass: s.intoClass, pendingClass: false,
+       });
+     });
+ 
+@@ -269,6 +270,7 @@ export async function selfTransferSchool(params: {
+       assignedClasses: [],
+       classCode: null,
+       lastActiveClass: null,
++      pendingClass: true,   // no access at the new school until its admin assigns a class
+     });
+ 
+     const record: TeacherTransferRecord = {
+diff --git a/storage.rules b/storage.rules
+index eb5fbbc..9715926 100644
+--- a/storage.rules
++++ b/storage.rules
+@@ -1,18 +1,9 @@
+ rules_version = '2';
+ service firebase.storage {
+   match /b/{bucket}/o {
+-   match /{allPaths=**} {
+-      allow write: if request.auth != null;
+-      allow read: if true;
+-   }
+-   
+-   match /chats/{chatId}/{fileType}/{fileName} {
+-      allow read: if request.auth != null;
+-      allow write: if request.auth != null && 
+-        request.resource.size < 10 * 1024 * 1024 && // 10MB limit
+-        (fileType == 'image' || fileType == 'audio' || 
+-         fileType == 'document' || fileType == 'voicenote');
+-      allow delete: if request.auth != null;
++    // The app never reads or writes Storage from the browser; Cloud Functions use the Admin SDK, which bypasses rules.
++    match /{allPaths=**} {
++      allow read, write: if false;
+     }
+   }
+ }

@@ -1,0 +1,292 @@
+diff --git a/src/components/FeesPanel.tsx b/src/components/FeesPanel.tsx
+index 74eedfb..2008e40 100644
+--- a/src/components/FeesPanel.tsx
++++ b/src/components/FeesPanel.tsx
+@@ -1,10 +1,11 @@
++import StructureTab from './fees/StructureTab';
+ import { useCallback, useEffect, useMemo, useState } from 'react';
+ import { previewTable } from '../shared/feeMath';
+-import { levelOf, streamsOfLevel } from '../shared/classLevels';
++import { levelOf } from '../shared/classLevels';
+ import {
+-  Bank, FeeItem, FeePayment, FeeSettings, FeeStructure, StudentAccount, getFeeSettings, listAccounts, listFeeBanks, listPayments, listStructures,
+-  publishFees, saveFeeSettings, saveFeeStructure, saveSettlementAccount, saveStudentFeeOverride, requestSettlementOtp, checkSettlementStatus,
+-  Branding, adminRequestFeePayment, getBranding, getPaymentStatus, getStudentPhone, removeSchoolLogo, saveSchoolBranding, saveSchoolLogo, sendFeeStructureSms,
++  Bank, FeePayment, FeeSettings, FeeStructure, StudentAccount, getFeeSettings, listAccounts, listFeeBanks, listPayments, listStructures,
++  saveFeeSettings, saveSettlementAccount, saveStudentFeeOverride, requestSettlementOtp, checkSettlementStatus,
++  Branding, adminRequestFeePayment, getBranding, getPaymentStatus, getStudentPhone, removeSchoolLogo, saveSchoolBranding, saveSchoolLogo,
+ } from '../services/feesService';
+ 
+ const kes = (minor: number) => `KES ${(minor / 100).toLocaleString('en-KE', { minimumFractionDigits: minor % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
+@@ -185,82 +186,6 @@ function SettlementCard({ settings, onSaved, toast }: { settings: FeeSettings; o
+   );
+ }
+ 
+-// ───────────────────────────────────────────────────────────────────────── Structure
+-function StructureTab({ classes, levels, yearLabel, structures, onChanged, toast }: { classes: string[]; levels: string[]; yearLabel: string; structures: FeeStructure[]; onChanged: () => Promise<void>; toast: (m: string) => void }) {
+-  // Pick a whole level (every stream) or a single stream. A stream's own structure overrides its level's.
+-  const options = useMemo(() => {
+-    if (!levels.length) return classes.map(c => ({ value: c, label: c }));
+-    const out: { value: string; label: string }[] = [];
+-    for (const lv of levels) {
+-      const streams = streamsOfLevel(lv, classes, levels);
+-      out.push({ value: lv, label: streams.length ? `${lv} (all streams)` : lv });
+-      for (const s of streams) out.push({ value: s, label: `   ${s} only` });
+-    }
+-    return out;
+-  }, [classes, levels]);
+-  const [term, setTerm] = useState('T1'); const [cls, setCls] = useState(options[0]?.value ?? classes[0] ?? '');
+-  const termKey = `${yearLabel}_${term}`;
+-  const existing = structures.find(s => s.termKey === termKey && s.classCode === cls);
+-  const [rows, setRows] = useState<{ id?: string; name: string; amount: string }[]>([{ name: '', amount: '' }]);
+-  const [due, setDue] = useState('');
+-  const [busy, setBusy] = useState(false);
+-  useEffect(() => {
+-    setRows(existing ? existing.items.map(i => ({ id: i.id, name: i.name, amount: String(i.amountMinor / 100) })) : [{ name: 'Tuition', amount: '' }]);
+-    setDue(existing ? new Date(existing.dueAt + 3 * 3_600_000).toISOString().slice(0, 10) : '');
+-  }, [existing, termKey, cls]);
+-  const items = (): FeeItem[] => rows.filter(r => r.name.trim() || r.amount).map((r, i) => ({ id: r.id ?? `i${i + 1}`, name: r.name.trim(), amountMinor: toMinor(r.amount || '0') }));
+-  async function save(thenPublish: boolean) {
+-    setBusy(true);
+-    try {
+-      await saveFeeStructure({ termKey, classCode: cls, items: items(), dueDate: due });
+-      if (thenPublish) { const r = await publishFees({ termKey, classCode: cls }); toast(`Published to ${r.students} student${r.students === 1 ? '' : 's'}.`); } else toast('Saved. Publish to apply it to students.');
+-      await onChanged();
+-    } catch (e) { toast(errMsg(e)); }
+-    setBusy(false);
+-  }
+-  async function sms() {
+-    if (!window.confirm(`Text the fee structure link to every parent in ${cls}? This uses 3 message tokens per SMS segment, per parent.`)) return;
+-    setBusy(true);
+-    try { const r = await sendFeeStructureSms({ termKey, classCode: cls }); toast(`Sent to ${r.recipients} parent${r.recipients === 1 ? '' : 's'} (${r.tokens} tokens).`); } catch (e) { toast(errMsg(e)); }
+-    setBusy(false);
+-  }
+-  async function publishAll() {
+-    setBusy(true);
+-    try { const r = await publishFees({ termKey }); toast(`Published ${r.classes} class${r.classes === 1 ? '' : 'es'} to ${r.students} students.`); await onChanged(); } catch (e) { toast(errMsg(e)); }
+-    setBusy(false);
+-  }
+-  const total = items().reduce((n, i) => n + (Number.isFinite(i.amountMinor) ? i.amountMinor : 0), 0);
+-  return (
+-    <div className="card">
+-      <div className="card-header"><div className="card-title">Fees for {yearLabel}</div>{existing?.publishedAt && <span className="tag tag-mint">Published</span>}</div>
+-      <div className="card-body">
+-        <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+-          <select className="form-select" value={term} onChange={e => setTerm(e.target.value)} style={{ flex: 1 }}>{['T1', 'T2', 'T3'].map(t => <option key={t} value={t}>Term {t.slice(1)}</option>)}</select>
+-          <select className="form-select" value={cls} onChange={e => setCls(e.target.value)} style={{ flex: 2 }}>{options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
+-        </div>
+-        {levels.includes(cls) && streamsOfLevel(cls, classes, levels).length > 0 && <p style={{ fontSize: 11.5, color: 'var(--text-2)', marginBottom: 8 }}>This applies to every stream of {cls}. Save a different structure for one stream to give it its own fees.</p>}
+-        {rows.map((r, i) => (
+-          <div key={i} style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
+-            <input className="form-input" style={{ flex: 2 }} placeholder="Item (e.g. Tuition)" maxLength={60} value={r.name} onChange={e => setRows(rs => rs.map((x, j) => j === i ? { ...x, name: e.target.value } : x))} />
+-            <input className="form-input" style={{ flex: 1, minWidth: 0 }} inputMode="decimal" placeholder="KES" value={r.amount} onChange={e => setRows(rs => rs.map((x, j) => j === i ? { ...x, amount: e.target.value.replace(/[^\d.]/g, '') } : x))} />
+-            <button className="btn-secondary btn-xs" aria-label="Remove item" onClick={() => setRows(rs => rs.length > 1 ? rs.filter((_, j) => j !== i) : rs)}>✕</button>
+-          </div>
+-        ))}
+-        <button className="chip" onClick={() => setRows(rs => rs.length < 30 ? [...rs, { name: '', amount: '' }] : rs)}>+ Add item</button>
+-        <div className="form-group" style={{ marginTop: 14 }}><label className="form-label">Due date</label><input className="form-input" type="date" value={due} onChange={e => setDue(e.target.value)} /></div>
+-        <p style={{ fontSize: 13, margin: '4px 0 12px' }}>Total per student: <b>{kes(total)}</b></p>
+-        <div style={{ display: 'flex', gap: 8 }}>
+-          <button className="btn-secondary" style={{ flex: 1 }} disabled={busy || !cls || !due} onClick={() => save(false)}>Save</button>
+-          <button className="btn-primary" style={{ flex: 2 }} disabled={busy || !cls || !due} onClick={() => save(true)}>{busy ? 'Working…' : 'Save and publish'}</button>
+-        </div>
+-        <button className="chip" style={{ marginTop: 10 }} disabled={busy} onClick={publishAll}>Publish every saved class for Term {term.slice(1)}</button>
+-        {existing && <button className="chip" style={{ marginTop: 10, marginLeft: 6 }} disabled={busy} onClick={sms}>Text this structure to parents</button>}
+-        <p style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 8 }}>Once published, a structure stays live: later edits reach every student in the class, and students who join the class get their fees automatically. Money a parent has paid is never removed.</p>
+-      </div>
+-    </div>
+-  );
+-}
+-
+ // ───────────────────────────────────────────────────────────────────────── Accounts
+ function AccountsTab({ accounts, structures, levels, yearLabel, onChanged, toast }: { accounts: StudentAccount[]; structures: FeeStructure[]; levels: string[]; yearLabel: string; onChanged: () => Promise<void>; toast: (m: string) => void }) {
+   const [q, setQ] = useState(''); const [open, setOpen] = useState<StudentAccount | null>(null);
+diff --git a/src/components/fees/AmountInput.tsx b/src/components/fees/AmountInput.tsx
+new file mode 100644
+index 0000000..b644b0f
+--- /dev/null
++++ b/src/components/fees/AmountInput.tsx
+@@ -0,0 +1,15 @@
++import { useState } from 'react';
++
++/** KES field: plain digits while typing, grouped (45,000) once you leave it. */
++export default function AmountInput({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) {
++  const [focus, setFocus] = useState(false);
++  const shown = !focus && value && Number.isFinite(+value) ? (+value).toLocaleString('en-KE', { maximumFractionDigits: 2 }) : value;
++  return (
++    <span className="fs-amount">
++      <span aria-hidden="true">KES</span>
++      <input aria-label={label} inputMode="decimal" placeholder="0" value={shown}
++        onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
++        onChange={e => onChange(e.target.value.replace(/[^\d.]/g, '').replace(/(\..*)\./g, '$1').replace(/(\.\d\d).+/, '$1'))} />
++    </span>
++  );
++}
+diff --git a/src/components/fees/StructureTab.tsx b/src/components/fees/StructureTab.tsx
+new file mode 100644
+index 0000000..77a71a5
+--- /dev/null
++++ b/src/components/fees/StructureTab.tsx
+@@ -0,0 +1,128 @@
++import { useEffect, useMemo, useState } from 'react';
++import { streamsOfLevel } from '../../shared/classLevels';
++import { FeeItem, FeeStructure, publishFees, saveFeeStructure, sendFeeStructureSms } from '../../services/feesService';
++import AmountInput from './AmountInput';
++import './fees.css';
++
++type Row = { id?: string; name: string; amount: string };
++const SUGGESTED = ['Tuition', 'Lunch', 'Transport', 'Activity', 'Exams', 'Boarding', 'Uniform'];
++const money = (n: number) => `KES ${n.toLocaleString('en-KE', { maximumFractionDigits: 2 })}`;
++const toRows = (s: FeeStructure): Row[] => s.items.map(i => ({ id: i.id, name: i.name, amount: String(i.amountMinor / 100) }));
++const errMsg = (e: unknown) => (e as { message?: string })?.message?.replace(/^.*?:\s*/, '') || 'Something went wrong. Please try again.';
++
++export default function StructureTab({ classes, levels, yearLabel, structures, onChanged, toast }: { classes: string[]; levels: string[]; yearLabel: string; structures: FeeStructure[]; onChanged: () => Promise<void>; toast: (m: string) => void }) {
++  // Pick a whole level (every stream) or a single stream. A stream's own structure overrides its level's.
++  const options = useMemo(() => {
++    if (!levels.length) return classes.map(c => ({ value: c, label: c }));
++    const out: { value: string; label: string }[] = [];
++    for (const lv of levels) {
++      const streams = streamsOfLevel(lv, classes, levels);
++      out.push({ value: lv, label: streams.length ? `${lv} (all streams)` : lv });
++      for (const s of streams) out.push({ value: s, label: `   ${s} only` });
++    }
++    return out;
++  }, [classes, levels]);
++  const [term, setTerm] = useState('T1');
++  const [cls, setCls] = useState(options[0]?.value ?? classes[0] ?? '');
++  const termKey = `${yearLabel}_${term}`;
++  const existing = structures.find(s => s.termKey === termKey && s.classCode === cls);
++  const [rows, setRows] = useState<Row[]>([]);
++  const [due, setDue] = useState('');
++  const [busy, setBusy] = useState(false);
++  useEffect(() => {
++    setRows(existing ? toRows(existing) : [{ name: 'Tuition', amount: '' }]);
++    setDue(existing ? new Date(existing.dueAt + 3 * 3_600_000).toISOString().slice(0, 10) : '');
++  }, [existing, termKey, cls]);
++
++  const filled = rows.filter(r => r.name.trim() || r.amount);
++  const total = filled.reduce((n, r) => n + (+r.amount || 0), 0);
++  const problem = !cls ? 'Choose a class.' : !filled.length ? 'Add at least one fee item.'
++    : filled.some(r => !r.name.trim() || !r.amount) ? 'Every item needs a name and an amount.' : !due ? 'Pick a due date.' : '';
++  const others = structures.filter(s => !(s.termKey === termKey && s.classCode === cls));
++  const patch = (i: number, v: Partial<Row>) => setRows(rs => rs.map((r, j) => j === i ? { ...r, ...v } : r));
++  const add = (name: string) => setRows(rs => rs.length >= 30 ? rs : [...rs.filter(r => r.name || r.amount), { name, amount: '' }]);
++
++  function items(): FeeItem[] {
++    // New items must never reuse the id of another item.
++    const used = new Set([...(existing?.items.map(i => i.id) ?? []), ...filled.map(r => r.id)]);
++    let n = 0;
++    return filled.map(r => {
++      let id = r.id;
++      if (!id) { do id = `i${++n}`; while (used.has(id)); }
++      return { id, name: r.name.trim(), amountMinor: Math.round(+r.amount * 100) };
++    });
++  }
++  async function run(step: () => Promise<void>) {
++    setBusy(true);
++    try { await step(); } catch (e) { toast(errMsg(e)); }
++    setBusy(false);
++  }
++  const save = (publish: boolean) => run(async () => {
++    await saveFeeStructure({ termKey, classCode: cls, items: items(), dueDate: due });
++    if (publish) { const r = await publishFees({ termKey, classCode: cls }); toast(`Published to ${r.students} student${r.students === 1 ? '' : 's'}.`); }
++    else toast('Saved. Publish to apply it to students.');
++    await onChanged();
++  });
++  const sms = () => {
++    if (!window.confirm(`Text the saved fee structure link to every parent in ${cls}? This uses 3 message tokens per SMS segment, per parent.`)) return;
++    void run(async () => { const r = await sendFeeStructureSms({ termKey, classCode: cls }); toast(`Sent to ${r.recipients} parent${r.recipients === 1 ? '' : 's'} (${r.tokens} tokens).`); });
++  };
++  const publishAll = () => run(async () => { const r = await publishFees({ termKey }); toast(`Published ${r.classes} class${r.classes === 1 ? '' : 'es'} to ${r.students} students.`); await onChanged(); });
++
++  return (
++    <div className="fs">
++      <div>
++        <section className="fs-panel">
++          <h3>Term and class, {yearLabel}</h3>
++          <div className="fs-seg">{['T1', 'T2', 'T3'].map(t => <button key={t} type="button" aria-pressed={term === t} onClick={() => setTerm(t)}>Term {t.slice(1)}</button>)}</div>
++          <select className="form-select" aria-label="Class" value={cls} onChange={e => setCls(e.target.value)}>{options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
++          {levels.includes(cls) && streamsOfLevel(cls, classes, levels).length > 0 && <p className="fs-hint">Applies to every stream of {cls}, unless a stream has its own structure.</p>}
++          {others.length > 0 && (
++            <select className="form-select" style={{ marginTop: 8 }} value="" aria-label="Copy items from another structure"
++              onChange={e => { const s = others.find(x => x.id === e.target.value); if (s) setRows(toRows(s).map(({ name, amount }) => ({ name, amount }))); }}>
++              <option value="">Copy items from…</option>
++              {others.map(s => <option key={s.id} value={s.id}>{s.classCode}, {s.termKey.replace('_T', ' Term ')}</option>)}
++            </select>
++          )}
++        </section>
++        <section className="fs-panel">
++          <h3>Fee items</h3>
++          {rows.map((r, i) => (
++            <div className="fs-row" key={i}>
++              <input aria-label={`Item ${i + 1} name`} placeholder="Item name" maxLength={60} value={r.name} onChange={e => patch(i, { name: e.target.value })} />
++              <AmountInput label={`Item ${i + 1} amount`} value={r.amount} onChange={amount => patch(i, { amount })} />
++              <button type="button" className="fs-x" aria-label={`Remove ${r.name || 'item'}`} onClick={() => setRows(rs => rs.filter((_, j) => j !== i))}>×</button>
++            </div>
++          ))}
++          <div className="fs-chips">
++            {SUGGESTED.filter(n => !rows.some(r => r.name.trim().toLowerCase() === n.toLowerCase())).map(n => <button type="button" className="chip" key={n} onClick={() => add(n)}>+ {n}</button>)}
++            <button type="button" className="chip" onClick={() => add('')}>+ Other item</button>
++          </div>
++        </section>
++        <section className="fs-panel">
++          <h3>Due date</h3>
++          <input className="form-input" type="date" aria-label="Due date" value={due} onChange={e => setDue(e.target.value)} />
++        </section>
++      </div>
++      <aside className="fs-sheet">
++        <header>
++          <div><b>{cls || 'No class'}</b><div className="fs-hint" style={{ margin: 0 }}>Term {term.slice(1)}, {yearLabel}</div></div>
++          <span><span className={`tag ${existing?.publishedAt ? 'tag-mint' : existing ? 'tag-gold' : 'tag-gray'}`}>{existing?.publishedAt ? 'Published' : existing ? 'Saved draft' : 'New'}</span></span>
++        </header>
++        <dl>{filled.map((r, i) => <div key={i}><dt>{r.name || 'Unnamed item'}</dt><dd>{money(+r.amount || 0)}</dd></div>)}</dl>
++        <div className="fs-total"><span>Total per student</span><b>{money(total)}</b></div>
++        <p className="fs-hint" style={{ marginBottom: 12 }}>{due ? `Due ${new Date(`${due}T00:00`).toLocaleDateString('en-KE', { dateStyle: 'long' })}` : 'No due date yet'}</p>
++        <div className="fs-actions">
++          <button className="btn-secondary" disabled={busy || !!problem} onClick={() => save(false)}>Save draft</button>
++          <button className="btn-primary" disabled={busy || !!problem} onClick={() => save(true)}>{busy ? 'Working…' : 'Save and publish'}</button>
++        </div>
++        {problem && <p className="fs-hint" role="status">{problem}</p>}
++        <div className="fs-chips">
++          {existing && <button type="button" className="chip" disabled={busy} onClick={sms}>Text to parents</button>}
++          <button type="button" className="chip" disabled={busy} onClick={publishAll}>Publish all saved classes, Term {term.slice(1)}</button>
++        </div>
++        <p className="fs-hint">Once published, later edits reach every student in the class. Money already paid is never removed.</p>
++      </aside>
++    </div>
++  );
++}
+diff --git a/src/components/fees/fees.css b/src/components/fees/fees.css
+new file mode 100644
+index 0000000..058d04d
+--- /dev/null
++++ b/src/components/fees/fees.css
+@@ -0,0 +1,28 @@
++.fs { display:grid; gap:16px; grid-template-columns:minmax(0,1fr); align-items:start; }
++@media (min-width:980px) { .fs { grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); } .fs-sheet { position:sticky; top:16px; } }
++.fs-panel { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:18px; margin-bottom:12px; }
++.fs-panel h3 { font-size:14px; color:var(--ink); margin-bottom:12px; }
++.fs-seg { display:grid; grid-template-columns:repeat(3,1fr); gap:4px; padding:4px; background:var(--surface-2); border-radius:12px; margin-bottom:12px; }
++.fs-seg button { border:0; background:none; padding:9px; border-radius:9px; font:600 13px 'Sora',sans-serif; color:var(--text-2); cursor:pointer; }
++.fs-seg button[aria-pressed=true] { background:var(--ink); color:#fff; }
++.fs-row { display:grid; grid-template-columns:minmax(0,1fr) 150px 36px; gap:8px; margin-bottom:8px; }
++.fs-row > input, .fs-amount { border:1px solid var(--border); border-radius:10px; background:var(--surface); height:44px; }
++.fs-row > input { padding:0 12px; font:14px 'Sora',sans-serif; color:var(--text); min-width:0; }
++.fs-amount { display:flex; align-items:center; gap:6px; padding:0 10px; }
++.fs-amount span { font-size:11px; color:var(--text-3); }
++.fs-amount input { width:100%; min-width:0; border:0; outline:0; background:none; text-align:right; font:600 14px 'Sora',sans-serif; color:var(--ink); font-variant-numeric:tabular-nums; }
++.fs-row > input:focus, .fs-amount:focus-within { outline:2px solid var(--mint); outline-offset:1px; }
++.fs-x { border:0; background:none; color:var(--text-3); font-size:20px; cursor:pointer; border-radius:8px; }
++.fs-x:hover { color:var(--red); background:#fde8e8; }
++.fs-chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
++.fs-chips .chip { background:var(--surface); font-family:inherit; }
++.fs-actions { display:flex; gap:8px; flex-wrap:wrap; }
++.fs-actions button { flex:1; justify-content:center; }
++.fs-hint { font-size:12px; color:var(--text-2); line-height:1.6; margin-top:10px; }
++.fs-sheet { background:var(--surface); border:1px solid var(--border); border-top:6px solid var(--mint); border-radius:var(--radius); padding:20px; box-shadow:var(--shadow); }
++.fs-sheet header { display:flex; justify-content:space-between; gap:8px; margin-bottom:14px; }
++.fs-sheet dl > div { display:flex; justify-content:space-between; gap:12px; padding:9px 0; border-bottom:1px dotted var(--border); font-size:13px; }
++.fs-sheet dd { white-space:nowrap; font-variant-numeric:tabular-nums; }
++.fs-total { display:flex; justify-content:space-between; align-items:baseline; border-top:2px solid var(--ink); margin-top:14px; padding-top:12px; }
++.fs-total b { font-size:22px; color:var(--ink); font-variant-numeric:tabular-nums; }
++@media (max-width:480px) { .fs-row { grid-template-columns:minmax(0,1fr) 120px 32px; } }

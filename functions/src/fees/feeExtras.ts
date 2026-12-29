@@ -35,6 +35,23 @@ export function sniffImage(buf: Buffer): "image/png" | "image/jpeg" | "image/web
   return null;
 }
 
+/**
+ * A 30-minute link to PAY's signing page, where the school admin sets their own signature and the school stamp (SMS code
+ * on their registered number). PAY reads the session from this database; only the hash of the token is stored.
+ */
+export const createSigningLink = onCall(OPTS, async (request: Req) => {
+  const caller = await requireSchoolAdmin(request.auth);
+  const user = (await db.collection("users").doc(caller.uid).get()).data() ?? {};
+  const digits = String([user.phone].flat()[0] ?? "").replace(/\D/g, "").replace(/^0/, "254");
+  if (!/^254[17]\d{8}$/.test(digits)) bad("Add a Kenyan mobile number to your profile first.");
+  const token = "r" + crypto.randomBytes(24).toString("base64url");
+  await db.collection("signSessions").doc(crypto.createHash("sha256").update(token).digest("hex")).create({
+    type: "setup", org: `school:${caller.schoolId}`, canEditStamp: true, exp: Date.now() + 30 * 60_000,
+    signer: { uid: caller.uid, name: String(user.name ?? user.fullName ?? ""), phone: `+${digits}`, canStamp: true },
+  });
+  return { url: `https://pay.samuhia.co.ke/sign/${token}` };
+});
+
 export const saveSchoolBranding = onCall(OPTS, async (request: Req) => {
   const caller = await requireSchoolAdmin(request.auth);
   const d = request.data ?? {};

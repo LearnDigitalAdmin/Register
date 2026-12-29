@@ -12,7 +12,7 @@ export { allocateTokensToTeachers } from "./tokenAllocation";
 export { recheckInsufficientSchedulesOnTopUp } from "./insufficientTokensRecheck";
 export { saveFeeSettings, saveFeeStructure, publishFees, saveStudentFeeOverride } from "./fees/feeCallables";
 export { listFeeBanks, requestSettlementOtp, saveSettlementAccount, checkSettlementStatus } from "./fees/settlement";
-export { saveSchoolBranding, saveSchoolLogo, removeSchoolLogo, adminRequestFeePayment, sendFeeStructureSms, autoApplyFees } from "./fees/feeExtras";
+export { createSigningLink, saveSchoolBranding, saveSchoolLogo, removeSchoolLogo, adminRequestFeePayment, sendFeeStructureSms, autoApplyFees } from "./fees/feeExtras";
 
 if (!admin.apps.length) {
   admin.initializeApp();

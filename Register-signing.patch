@@ -1,0 +1,87 @@
+diff --git a/functions/src/fees/feeExtras.ts b/functions/src/fees/feeExtras.ts
+index a49b398..5c776cf 100644
+--- a/functions/src/fees/feeExtras.ts
++++ b/functions/src/fees/feeExtras.ts
+@@ -35,6 +35,23 @@ export function sniffImage(buf: Buffer): "image/png" | "image/jpeg" | "image/web
+   return null;
+ }
+ 
++/**
++ * A 30-minute link to PAY's signing page, where the school admin sets their own signature and the school stamp (SMS code
++ * on their registered number). PAY reads the session from this database; only the hash of the token is stored.
++ */
++export const createSigningLink = onCall(OPTS, async (request: Req) => {
++  const caller = await requireSchoolAdmin(request.auth);
++  const user = (await db.collection("users").doc(caller.uid).get()).data() ?? {};
++  const digits = String([user.phone].flat()[0] ?? "").replace(/\D/g, "").replace(/^0/, "254");
++  if (!/^254[17]\d{8}$/.test(digits)) bad("Add a Kenyan mobile number to your profile first.");
++  const token = "r" + crypto.randomBytes(24).toString("base64url");
++  await db.collection("signSessions").doc(crypto.createHash("sha256").update(token).digest("hex")).create({
++    type: "setup", org: `school:${caller.schoolId}`, canEditStamp: true, exp: Date.now() + 30 * 60_000,
++    signer: { uid: caller.uid, name: String(user.name ?? user.fullName ?? ""), phone: `+${digits}`, canStamp: true },
++  });
++  return { url: `https://pay.samuhia.co.ke/sign/${token}` };
++});
++
+ export const saveSchoolBranding = onCall(OPTS, async (request: Req) => {
+   const caller = await requireSchoolAdmin(request.auth);
+   const d = request.data ?? {};
+diff --git a/functions/src/index.ts b/functions/src/index.ts
+index 5375213..e7a6399 100644
+--- a/functions/src/index.ts
++++ b/functions/src/index.ts
+@@ -12,7 +12,7 @@ export { allocateTokensToTeachers } from "./tokenAllocation";
+ export { recheckInsufficientSchedulesOnTopUp } from "./insufficientTokensRecheck";
+ export { saveFeeSettings, saveFeeStructure, publishFees, saveStudentFeeOverride } from "./fees/feeCallables";
+ export { listFeeBanks, requestSettlementOtp, saveSettlementAccount, checkSettlementStatus } from "./fees/settlement";
+-export { saveSchoolBranding, saveSchoolLogo, removeSchoolLogo, adminRequestFeePayment, sendFeeStructureSms, autoApplyFees } from "./fees/feeExtras";
++export { createSigningLink, saveSchoolBranding, saveSchoolLogo, removeSchoolLogo, adminRequestFeePayment, sendFeeStructureSms, autoApplyFees } from "./fees/feeExtras";
+ 
+ if (!admin.apps.length) {
+   admin.initializeApp();
+diff --git a/src/components/FeesPanel.tsx b/src/components/FeesPanel.tsx
+index e0b9532..392da34 100644
+--- a/src/components/FeesPanel.tsx
++++ b/src/components/FeesPanel.tsx
+@@ -5,7 +5,7 @@ import { levelOf } from '../shared/classLevels';
+ import {
+   Bank, FeePayment, FeeSettings, FeeStructure, StudentAccount, getFeeSettings, listAccounts, listFeeBanks, listPayments, listStructures,
+   saveFeeSettings, saveSettlementAccount, saveStudentFeeOverride, requestSettlementOtp, checkSettlementStatus,
+-  Branding, adminRequestFeePayment, getBranding, getPaymentStatus, getStudentPhone, removeSchoolLogo, saveSchoolBranding, saveSchoolLogo,
++  Branding, adminRequestFeePayment, getBranding, getPaymentStatus, getStudentPhone, removeSchoolLogo, createSigningLink, saveSchoolBranding, saveSchoolLogo,
+ } from '../services/feesService';
+ import { getFeePolicy, listBursars, type StaffMember } from '../services/financeService';
+ import { EMPTY_POLICY, type FeePolicy } from '../shared/feeBooks';
+@@ -334,6 +334,11 @@ function BrandingCard({ schoolId, toast }: { schoolId: string; toast: (m: string
+   useEffect(() => { void getBranding(schoolId).then(x => { setB(v => ({ ...v, ...Object.fromEntries(Object.entries(x).filter(([, val]) => typeof val === 'string')) })); setHasLogo(!!x.hasLogo); }).catch(() => undefined); }, [schoolId]);
+   const set = (k: keyof typeof b) => (e: { target: { value: string } }) => setB({ ...b, [k]: e.target.value });
+   async function save() { setBusy(true); try { await saveSchoolBranding(b); toast('Saved.'); } catch (e) { toast(errMsg(e)); } setBusy(false); }
++  async function openSigning() {
++    const tab = window.open('', '_blank'); // opened during the click so it is not blocked
++    try { const { url } = await createSigningLink({}); if (tab) tab.location.href = url; else window.location.assign(url); }
++    catch (e) { tab?.close(); toast(errMsg(e)); }
++  }
+   function pick(file: File | undefined) {
+     if (!file) return;
+     if (file.size > 500 * 1024) return toast('That logo is larger than 500 KB. Please use a smaller image.');
+@@ -350,6 +355,8 @@ function BrandingCard({ schoolId, toast }: { schoolId: string; toast: (m: string
+   return (
+     <div className="card" style={{ marginTop: 12 }}>
+       <div className="card-header"><div className="card-title">Receipts and documents (your branding)</div></div>
++      <div style={{ padding: '10px 14px' }}><button className="btn-secondary" onClick={openSigning}>Signature &amp; school stamp</button>
++        <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 4 }}>Opens a secure page. We text you a code first.</div></div>
+       <div className="card-body">
+         <p style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 10 }}>Receipts and fee structures carry your school's name and colours. Upload a clean logo (PNG, JPG or WebP, up to 500 KB). Without one, we design the header from your details and colour.</p>
+         <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 12, borderBottom: `3px solid ${b.accent}`, marginBottom: 12 }}>
+diff --git a/src/services/feesService.ts b/src/services/feesService.ts
+index 569f9ec..6bbebcd 100644
+--- a/src/services/feesService.ts
++++ b/src/services/feesService.ts
+@@ -42,6 +42,7 @@ export async function listPayments(schoolId: string): Promise<FeePayment[]> {
+ }
+ 
+ export interface Branding { displayName?: string; tagline?: string; address?: string; phone?: string; email?: string; accent?: string; footerNote?: string; hasLogo?: boolean }
++export const createSigningLink = call<Record<string, never>, { url: string }>('createSigningLink');
+ export const saveSchoolBranding = call<Required<Omit<Branding, 'hasLogo'>>, { ok: true }>('saveSchoolBranding');
+ export const saveSchoolLogo = call<{ base64: string }, { ok: true }>('saveSchoolLogo');
+ export const removeSchoolLogo = call<Record<string, never>, { ok: true }>('removeSchoolLogo');

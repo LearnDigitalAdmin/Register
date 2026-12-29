@@ -1,0 +1,869 @@
+From 9718a7b655fa600832717a5529ea1af2e1fd7992 Mon Sep 17 00:00:00 2001
+From: Cognava <info@samuhia.co.ke>
+Date: Mon, 28 Dec 2026 08:52:27 +0000
+Subject: [PATCH] feat(fees): SMS-code payout setup, Paystack verification,
+ banks and Till only; one scheduler
+
+- Payout account changes are confirmed by a code sent to the school admin phone (locked in rules)
+- Each change creates a new Paystack subaccount; collection switches on when Paystack shows it verified
+- Paybill, M-PESA wallet and Airtel Money removed; Desk verification and 24h hold removed
+- registerScheduler replaces the three separate scheduled functions
+---
+ firestore.rules                          |   4 +-
+ functions/src/fees/feeCallables.ts       | 118 +------------
+ functions/src/fees/settlement.ts         | 216 +++++++++++++++++++++++
+ functions/src/index.ts                   |   6 +-
+ functions/src/registerReminders.ts       | 158 ++++++++---------
+ functions/src/scheduledMessagesPoller.ts |  41 ++---
+ functions/src/scheduler.ts               |  53 ++++++
+ scripts/move-secrets.sh                  |   2 +-
+ src/components/FeesPanel.tsx             |  55 ++++--
+ src/services/feesService.ts              |   5 +-
+ 10 files changed, 415 insertions(+), 243 deletions(-)
+ create mode 100644 functions/src/fees/settlement.ts
+ create mode 100644 functions/src/scheduler.ts
+
+diff --git a/firestore.rules b/firestore.rules
+index d0e2152..aafeb31 100644
+--- a/firestore.rules
++++ b/firestore.rules
+@@ -65,7 +65,7 @@ service cloud.firestore {
+       allow read: if true;
+       allow create: if isSignedIn() && request.resource.data.adminUid == request.auth.uid;
+       allow update: if isSignedIn() && resource.data.adminUid == request.auth.uid &&
+-        !changed().hasAny(['adminUid', 'supportAgents', 'id', 'knecCode']);
++        !changed().hasAny(['adminUid', 'supportAgents', 'id', 'knecCode', 'adminPhone']);  // adminPhone receives payout-account codes
+       allow delete: if false;
+     }
+     // One classStructures doc per school (doc id = KNEC code). Only that school's admin may write.
+@@ -271,7 +271,7 @@ service cloud.firestore {
+     }
+     // ── Shule Yangu school fees ──────────────────────────────
+     // Money data. Every write comes from a Cloud Function (feeCallables.ts) or from PAY when a payment settles, both via the admin SDK
+-    // which bypasses these rules, so clients are READ-ONLY here and only the school's own admin may read. schoolSettlement, schoolCodes,
++    // which bypasses these rules, so clients are READ-ONLY here and only the school's own admin may read. schoolSettlement, settlementOtp, scheduler_state, schoolCodes,
+     // fee_flags, fee_confirm_attempts, feeNotifications and platform_config have no rule at all: clients can never touch them.
+     match /schoolFeeSettings/{schoolId} {
+       allow read: if isSchoolAdminOf(schoolId);
+diff --git a/functions/src/fees/feeCallables.ts b/functions/src/fees/feeCallables.ts
+index 5b90dd4..f1eee34 100644
+--- a/functions/src/fees/feeCallables.ts
++++ b/functions/src/fees/feeCallables.ts
+@@ -4,24 +4,15 @@
+  * settles); Firestore rules deny all client writes to these collections.
+  */
+ import { onCall, CallableRequest, HttpsError } from "firebase-functions/https";
+-import axios from "axios";
+-import { deskDb as db, requireSchoolAdmin, writeAudit, DESK_COLLECTIONS, isAlreadyExists } from "../deskStore";
+-import { connectedAgentCodes } from "../deskAgents";
+-import { DESK_TOP_CODE, OutboxSupportItem } from "../deskContract";
+-import { sendHostPinnacleSms, normalizeSmsPhone } from "../smsSender";
+-import { REGISTER_SECRETS_BUNDLE, bundleSecret } from "./secrets";
++import { deskDb as db, requireSchoolAdmin, writeAudit } from "../deskStore";
+ import { reservePayCode } from "./payCode";
+ import { classesOfLevel, levelOf } from "../shared/classLevels";
+ import { Charge, CustomItem, Override, StructureItem, TERM_KEY, classKey, desiredCharges, dueAtFromIso, reconcileTerm, validateItems } from "./feeData";
+ 
+ const REGION = "africa-south1";
+-const PAYSTACK = bundleSecret("PAYSTACK_SECRET_KEY");
+-const PAYSTACK_API = "https://api.paystack.co";
+-const HOLD_MS = 24 * 60 * 60 * 1000;
+-const MAX_SETTLEMENT_CHANGES_PER_DAY = 3;
+ const C = {
+-  settings: "schoolFeeSettings", settlement: "schoolSettlement", structures: "feeStructures", overrides: "feeOverrides", accounts: "studentAccounts",
+-  config: "platform_config", students: "students", classStructures: "classStructures",
++  settings: "schoolFeeSettings", structures: "feeStructures", overrides: "feeOverrides", accounts: "studentAccounts",
++  students: "students", classStructures: "classStructures",
+ } as const;
+ const OPTS = { region: REGION, memory: "256MiB" as const, timeoutSeconds: 30, maxInstances: 10 };
+ 
+@@ -53,16 +44,6 @@ export async function structureKeyFor(schoolId: string, termKey: string, classCo
+ }
+ const termKeyOf = (v: unknown): string => (typeof v === "string" && TERM_KEY.test(v) ? v : bad("Choose a valid term."));
+ 
+-/** Posts a note into the school's own Desk requests so its attached Desk agents see it (same outbox the Desk sweeper pulls). */
+-async function postDeskNote(schoolId: string, schoolName: string, supportAgents: Parameters<typeof connectedAgentCodes>[0], subject: string, message: string, idSuffix: string, requester: { name: string; phone: string }): Promise<void> {
+-  const agents = connectedAgentCodes(supportAgents);
+-  const item: OutboxSupportItem = {
+-    kind: "support", status: "new", entityCode: schoolId, entityName: schoolName, requesterName: requester.name, requesterPhone: requester.phone,
+-    category: "payments", subject: subject.slice(0, 120), message: message.slice(0, 1900), targetDeskCodes: agents.length ? agents : [DESK_TOP_CODE], createdAt: Date.now(),
+-  };
+-  try { await db.collection(DESK_COLLECTIONS.requests).doc(`${schoolId}_${idSuffix}`).create(item as unknown as Record<string, unknown>); } catch (e) { if (!isAlreadyExists(e)) throw e; }
+-}
+-
+ // ───────────────────────────────────────────────────────────────────────────────────────── cost sharing
+ /** The school chooses who carries the transaction cost. Required and explicit: no default is ever assumed. */
+ export const saveFeeSettings = onCall(OPTS, async (request: Req) => {
+@@ -80,99 +61,6 @@ export const saveFeeSettings = onCall(OPTS, async (request: Req) => {
+   return { ok: true, payCode };
+ });
+ 
+-// ───────────────────────────────────────────────────────────────────────────────────────── settlement account
+-let banksCache: { at: number; rows: Array<{ name: string; code: string; type: string }> } | null = null;
+-export const listFeeBanks = onCall({ ...OPTS, secrets: [REGISTER_SECRETS_BUNDLE] }, async (request: Req) => {
+-  await requireSchoolAdmin(request.auth);
+-  if (banksCache && Date.now() - banksCache.at < 3_600_000) return { banks: banksCache.rows };
+-  try {
+-    const res = await axios.get(`${PAYSTACK_API}/bank`, { params: { country: "kenya", perPage: 100 }, headers: { Authorization: `Bearer ${PAYSTACK.value()}` }, timeout: 15_000 });
+-    const rows = (Array.isArray(res.data?.data) ? res.data.data : []).filter((b: { active?: boolean }) => b.active !== false)
+-      .map((b: { name: string; code: string; type?: string }) => ({ name: String(b.name), code: String(b.code), type: String(b.type ?? "bank") }));
+-    banksCache = { at: Date.now(), rows };
+-    return { banks: rows };
+-  } catch { throw new HttpsError("unavailable", "We couldn't load the list of banks. Please try again."); }
+-});
+-
+-/**
+- * Creates or updates the school's Paystack subaccount (settlement destination). The account starts as `pending`: nothing can be
+- * collected until Samuhia Desk verifies that the account belongs to the school AND a 24-hour hold has passed. Any later change
+- * puts it back to pending, alerts the school's phone and raises a Desk request.
+- */
+-export const saveSettlementAccount = onCall(
+-  { ...OPTS, secrets: [REGISTER_SECRETS_BUNDLE] },
+-  async (request: Req) => {
+-    const caller = await requireSchoolAdmin(request.auth);
+-    // Changing where fee money is paid needs a fresh sign-in.
+-    if (Date.now() / 1000 - Number((request.auth as any)?.token?.auth_time || 0) > 1800) {
+-      throw new HttpsError("failed-precondition", "For your security, sign out and sign in again before changing the payout account.");
+-    }
+-    const bankCode = str(request.data?.bankCode, 2, 20, "Bank");
+-    if (!/^[A-Za-z0-9_-]+$/.test(bankCode)) bad("Choose a bank from the list.");
+-    const accountNumber = str(request.data?.accountNumber, 4, 20, "Account number").replace(/\s+/g, "");
+-    if (!/^\d{4,20}$/.test(accountNumber)) bad("The account number must contain digits only.");
+-    const accountName = str(request.data?.accountName, 3, 80, "Account name");
+-    if (!/^[\p{L}\p{N} .,&'()\/-]+$/u.test(accountName)) bad("The account name has characters we can't accept.");
+-
+-    const ref = db.collection(C.settlement).doc(caller.schoolId);
+-    const prev = (await ref.get()).data() as { subaccountCode?: string; changeLog?: number[] } | undefined;
+-    const now = Date.now();
+-    const recent = (prev?.changeLog ?? []).filter(t => now - t < HOLD_MS);
+-    if (recent.length >= MAX_SETTLEMENT_CHANGES_PER_DAY) throw new HttpsError("resource-exhausted", "The settlement account was changed too many times today. Please try again tomorrow.");
+-
+-    const body = { business_name: accountName, settlement_bank: bankCode, account_number: accountNumber, percentage_charge: 0, description: `Shule Yangu fees: ${caller.school.name} (${caller.schoolId})`.slice(0, 120) };
+-    let subaccountCode = prev?.subaccountCode;
+-    try {
+-      const headers = { Authorization: `Bearer ${PAYSTACK.value()}`, "Content-Type": "application/json" };
+-      const res = subaccountCode
+-        ? await axios.put(`${PAYSTACK_API}/subaccount/${encodeURIComponent(subaccountCode)}`, body, { headers, timeout: 20_000 })
+-        : await axios.post(`${PAYSTACK_API}/subaccount`, body, { headers, timeout: 20_000 });
+-      const code = res.data?.data?.subaccount_code;
+-      if (!res.data?.status || typeof code !== "string" || !code.startsWith("ACCT_")) throw new Error(res.data?.message || "no subaccount code");
+-      subaccountCode = code;
+-    } catch (e) {
+-      const msg = (e as { response?: { data?: { message?: string } } })?.response?.data?.message || "";
+-      await writeAudit({ source: "customer", action: "settlement_save_failed", entityCode: caller.schoolId, actorUid: caller.uid, outcome: "error", errorCode: "paystack" });
+-      throw new HttpsError("failed-precondition", `We couldn't verify those account details${msg ? `: ${String(msg).slice(0, 100)}` : ""}. Please check them and try again.`);
+-    }
+-
+-    const last4 = accountNumber.slice(-4);
+-    const holdUntil = now + HOLD_MS;
+-    await ref.set({ subaccountCode, bankCode, accountLast4: last4, accountName, status: "pending", changedAt: now, changedBy: caller.uid, holdUntil, verifiedAt: null, verifiedBy: null, changeLog: [...recent, now].slice(-5) });
+-    await db.collection(C.settings).doc(caller.schoolId).set({ settlementView: { status: "pending", bankCode, accountLast4: last4, accountName, holdUntil, changedAt: now } }, { merge: true });
+-    await postDeskNote(caller.schoolId, caller.school.name, caller.school.supportAgents,
+-      "[SETTLEMENT] Verify school payout account",
+-      `The school set or changed its fee payout account.\nAccount name given: ${accountName}\nBank code: ${bankCode}, account ending ${last4}.\nPlease confirm this account belongs to ${caller.school.name} (for example with the school's registration or a bank/Paybill confirmation), then reply here. Fee collection stays OFF until it is verified and a 24-hour hold has passed.`,
+-      `settle_${now}`, { name: caller.displayName, phone: caller.phone });
+-    try {
+-      const to = normalizeSmsPhone(caller.school.adminPhone || caller.school.phone || caller.phone || "");
+-      if (to) await sendHostPinnacleSms({ mobile: to, message: `Shule Yangu: the fee payout account for ${caller.school.name} was just changed (account ending ${last4}). Fees are on hold for 24 hours. If this was not you, contact Samuhia Desk immediately.`.slice(0, 300) });
+-    } catch (e) { console.warn("settlement alert SMS failed", e); }
+-    await writeAudit({ source: "customer", action: "settlement_saved", entityCode: caller.schoolId, actorUid: caller.uid, outcome: "ok", details: { bankCode, last4, created: !prev?.subaccountCode } });
+-    return { ok: true, status: "pending", holdUntil };
+-  },
+-);
+-
+-/** Samuhia staff only (uids listed in platform_config/staff). Verifies or rejects a school's payout account. */
+-export const reviewSettlement = onCall(OPTS, async (request: Req) => {
+-  if (!request.auth) throw new HttpsError("unauthenticated", "Sign in required.");
+-  const staff = (await db.collection(C.config).doc("staff").get()).data() as { uids?: string[] } | undefined;
+-  if (!staff?.uids?.includes(request.auth.uid)) throw new HttpsError("permission-denied", "Not allowed.");
+-  const schoolId = str(request.data?.schoolId, 3, 32, "School");
+-  if (!/^[A-Za-z0-9_-]+$/.test(schoolId)) bad("Invalid school.");
+-  const decision = request.data?.decision;
+-  if (decision !== "verify" && decision !== "reject") bad("Decision must be verify or reject.");
+-  const ref = db.collection(C.settlement).doc(schoolId);
+-  const cur = (await ref.get()).data() as { status?: string } | undefined;
+-  if (!cur) throw new HttpsError("not-found", "That school has no settlement account.");
+-  const now = Date.now();
+-  const status = decision === "verify" ? "verified" : "rejected";
+-  await ref.update({ status, verifiedAt: decision === "verify" ? now : null, verifiedBy: request.auth.uid, reviewNote: typeof request.data?.note === "string" ? request.data.note.slice(0, 300) : "" });
+-  await db.collection(C.settings).doc(schoolId).set({ settlementView: { status } }, { merge: true });
+-  await writeAudit({ source: "customer", action: `settlement_${status}`, entityCode: schoolId, actorUid: request.auth.uid, outcome: "ok" });
+-  return { ok: true, status };
+-});
+-
+ // ───────────────────────────────────────────────────────────────────────────────────────── fee structures
+ export const saveFeeStructure = onCall({ ...OPTS, memory: "512MiB", timeoutSeconds: 120 }, async (request: Req) => {
+   const caller = await requireSchoolAdmin(request.auth);
+diff --git a/functions/src/fees/settlement.ts b/functions/src/fees/settlement.ts
+new file mode 100644
+index 0000000..54d4516
+--- /dev/null
++++ b/functions/src/fees/settlement.ts
+@@ -0,0 +1,216 @@
++/**
++ * School payout account (Paystack subaccount): banks and M-PESA Till only.
++ * 1. The admin asks for a code; it is sent to the school's admin number and is bound to the exact account details entered.
++ * 2. With the right code a NEW subaccount is created, so every change starts unverified on Paystack.
++ * 3. Samuhia verifies it on the Paystack dashboard. Paystack has no webhook for that, so the scheduler (and "Check now")
++ *    read the flag and switch the school to `verified`, which is what PAY checks before taking any money.
++ */
++import { onCall, CallableRequest, HttpsError } from "firebase-functions/https";
++import * as crypto from "crypto";
++import axios from "axios";
++import { FieldValue } from "firebase-admin/firestore";
++import { deskDb as db, requireSchoolAdmin, writeAudit } from "../deskStore";
++import { sendHostPinnacleSms, normalizeSmsPhone } from "../smsSender";
++import { REGISTER_SECRETS_BUNDLE, bundleSecret } from "./secrets";
++
++const PAYSTACK = bundleSecret("PAYSTACK_SECRET_KEY");
++const PEPPER = bundleSecret("OTP_PEPPER");
++const PAYSTACK_API = "https://api.paystack.co";
++const OPTS = { region: "africa-south1", memory: "256MiB" as const, timeoutSeconds: 60, maxInstances: 10, secrets: [REGISTER_SECRETS_BUNDLE] };
++const HOUR = 3_600_000;
++const LIMIT = { ttl: 10 * 60_000, cooldown: 60_000, perHour: 5, attempts: 5, changesPerDay: 3, recheck: 30_000 };
++const TILL = "MPTILL";
++const C = { settlement: "schoolSettlement", settings: "schoolFeeSettings", otp: "settlementOtp", schools: "schools" } as const;
++
++type Req = CallableRequest<Record<string, unknown>>;
++type Admin = Awaited<ReturnType<typeof requireSchoolAdmin>>;
++interface Bank { name: string; code: string; type: string }
++interface Details { bankCode: string; accountNumber: string; accountName: string }
++export interface SettlementRecord { subaccountCode?: string; status?: string; accountLast4?: string; otpVerifiedAt?: number; checkedAt?: number; changeLog?: number[] }
++
++const bad = (msg: string): never => { throw new HttpsError("invalid-argument", msg); };
++const headers = () => ({ Authorization: `Bearer ${PAYSTACK.value()}`, "Content-Type": "application/json" });
++
++/** Banks and M-PESA Till. Paybill, M-PESA wallet and Airtel Money are not accepted. */
++export const allowedBank = (b: { code: string; type: string }): boolean => b.code === TILL || !b.type.startsWith("mobile_money");
++
++let cache: { at: number; rows: Bank[] } | null = null;
++async function banks(): Promise<Bank[]> {
++  if (cache && Date.now() - cache.at < HOUR) return cache.rows;
++  try {
++    const res = await axios.get(`${PAYSTACK_API}/bank`, { params: { country: "kenya", perPage: 100 }, headers: headers(), timeout: 15_000 });
++    const rows: Bank[] = (Array.isArray(res.data?.data) ? res.data.data : [])
++      .filter((b: { active?: boolean }) => b.active !== false)
++      .map((b: { name: string; code: string; type?: string }) => ({ name: String(b.name), code: String(b.code), type: String(b.type ?? "") }))
++      .filter(allowedBank);
++    if (!rows.length) throw new Error("empty bank list");
++    cache = { at: Date.now(), rows };
++    return rows;
++  } catch { throw new HttpsError("unavailable", "We couldn't load the list of banks. Please try again."); }
++}
++
++async function readDetails(data: Record<string, unknown> | undefined): Promise<Details & { bankName: string }> {
++  const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
++  const bankCode = text(data?.bankCode);
++  const accountNumber = text(data?.accountNumber).replace(/\s+/g, "");
++  const accountName = text(data?.accountName);
++  const bank = (await banks()).find((b) => b.code === bankCode) ?? bad("Choose a bank or M-PESA Till from the list.");
++  if (bankCode === TILL ? !/^\d{5,8}$/.test(accountNumber) : !/^\d{4,20}$/.test(accountNumber)) {
++    bad(bankCode === TILL ? "A Till number has 5 to 8 digits." : "The account number must contain 4 to 20 digits.");
++  }
++  if (accountName.length < 3 || accountName.length > 80 || !/^[\p{L}\p{N} .,&'()\/-]+$/u.test(accountName)) bad("Enter the account name as registered (3 to 80 characters).");
++  return { bankCode, accountNumber, accountName, bankName: bank.name };
++}
++
++/** Admin of the school, signed in within the last 30 minutes. */
++async function requireFreshAdmin(request: Req): Promise<Admin> {
++  const caller = await requireSchoolAdmin(request.auth);
++  const authTime = Number((request.auth?.token as { auth_time?: number } | undefined)?.auth_time || 0);
++  if (Date.now() / 1000 - authTime > 1800) throw new HttpsError("failed-precondition", "For your security, sign out and sign in again before changing the payout account.");
++  return caller;
++}
++
++/** Only `schools.adminPhone` is trusted: Firestore rules stop it being edited from the app. */
++function adminMobile(caller: Admin): string {
++  const phone = normalizeSmsPhone(caller.school.adminPhone || "");
++  if (!/^254[17]\d{8}$/.test(phone)) throw new HttpsError("failed-precondition", "Your school has no valid admin phone number. Please contact Samuhia to add it.");
++  return phone;
++}
++
++const changesToday = (log: number[] | undefined, now: number) => (log ?? []).filter((t) => now - t < 24 * HOUR);
++async function requireChangeAllowed(schoolId: string, now: number): Promise<number[]> {
++  const prev = (await db.collection(C.settlement).doc(schoolId).get()).data() as SettlementRecord | undefined;
++  const recent = changesToday(prev?.changeLog, now);
++  if (recent.length >= LIMIT.changesPerDay) throw new HttpsError("resource-exhausted", "The payout account was changed too many times today. Please try again tomorrow.");
++  return recent;
++}
++
++const hmac = (v: string) => crypto.createHmac("sha256", PEPPER.value()).update(v).digest("hex");
++const codeHash = (schoolId: string, code: string, d: Details) => hmac(JSON.stringify(["settlement", schoolId, code, d.bankCode, d.accountNumber, d.accountName]));
++
++export const listFeeBanks = onCall(OPTS, async (request: Req) => {
++  await requireSchoolAdmin(request.auth);
++  return { banks: await banks() };
++});
++
++export const requestSettlementOtp = onCall(OPTS, async (request: Req) => {
++  const caller = await requireFreshAdmin(request);
++  const d = await readDetails(request.data);
++  const phone = adminMobile(caller);
++  const now = Date.now();
++  await requireChangeAllowed(caller.schoolId, now);
++  const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
++  const ref = db.collection(C.otp).doc(caller.schoolId);
++  await db.runTransaction(async (tx) => {
++    const c = await tx.get(ref);
++    const fresh = now - (c.get("windowStart") || 0) < HOUR;
++    const count = fresh ? c.get("windowCount") || 0 : 0;
++    if (now - (c.get("lastSentAt") || 0) < LIMIT.cooldown) throw new HttpsError("resource-exhausted", "Please wait a minute before asking for another code.");
++    if (count >= LIMIT.perHour) throw new HttpsError("resource-exhausted", "Too many codes requested. Please try again in an hour.");
++    tx.set(ref, { codeHash: codeHash(caller.schoolId, code, d), uid: caller.uid, expiresAt: now + LIMIT.ttl, attempts: 0, lastSentAt: now, windowStart: fresh ? c.get("windowStart") : now, windowCount: count + 1 });
++  });
++  const sent = await sendHostPinnacleSms({ mobile: phone, duplicateCheck: false,
++    message: `Shule Yangu code ${code} changes the fee payout account to ${d.bankName.slice(0, 30)} ending ${d.accountNumber.slice(-4)}. Never share it. Not you? Change your password now.` });
++  if (!sent.success) {
++    await ref.set({ codeHash: null, lastSentAt: 0 }, { merge: true });
++    throw new HttpsError("unavailable", "We could not send the SMS. Please try again.");
++  }
++  return { ok: true, sentTo: `••• ${phone.slice(-3)}` };
++});
++
++export const saveSettlementAccount = onCall(OPTS, async (request: Req) => {
++  const caller = await requireFreshAdmin(request);
++  const d = await readDetails(request.data);
++  const code = String(request.data?.code ?? "").replace(/\D/g, "");
++  if (code.length !== 6) bad("Enter the 6-digit code.");
++  const now = Date.now();
++  const recent = await requireChangeAllowed(caller.schoolId, now);
++
++  const otp = db.collection(C.otp).doc(caller.schoolId);
++  // Returned, not thrown, so a wrong guess is still counted. A right code is used up immediately.
++  const ok = await db.runTransaction(async (tx) => {
++    const c = await tx.get(otp);
++    const hash = c.get("codeHash");
++    if (!hash || c.get("uid") !== caller.uid || c.get("expiresAt") < Date.now() || c.get("attempts") >= LIMIT.attempts) return false;
++    const match = crypto.timingSafeEqual(Buffer.from(codeHash(caller.schoolId, code, d), "hex"), Buffer.from(String(hash), "hex"));
++    tx.update(otp, match ? { codeHash: null } : { attempts: FieldValue.increment(1) });
++    return match;
++  });
++  if (!ok) throw new HttpsError("permission-denied", "That code is wrong or has expired, or the account details changed after it was sent.");
++
++  // Always a new subaccount: editing one could keep its old "verified" flag for a different account.
++  let subaccountCode = "";
++  try {
++    const res = await axios.post(`${PAYSTACK_API}/subaccount`, {
++      business_name: d.accountName, settlement_bank: d.bankCode, account_number: d.accountNumber, percentage_charge: 0,
++      description: `Shule Yangu fees: ${caller.school.name} (${caller.schoolId})`.slice(0, 120),
++    }, { headers: headers(), timeout: 20_000 });
++    subaccountCode = String(res.data?.data?.subaccount_code ?? "");
++    if (!res.data?.status || !subaccountCode.startsWith("ACCT_")) throw new Error(res.data?.message || "no subaccount code");
++  } catch (e) {
++    const msg = (e as { response?: { data?: { message?: string } } })?.response?.data?.message || "";
++    await writeAudit({ source: "customer", action: "settlement_save_failed", entityCode: caller.schoolId, actorUid: caller.uid, outcome: "error", errorCode: "paystack" });
++    throw new HttpsError("failed-precondition", `Paystack did not accept those account details${msg ? `: ${String(msg).slice(0, 100)}` : ""}. Please check them and request a new code.`);
++  }
++
++  const last4 = d.accountNumber.slice(-4);
++  const batch = db.batch();
++  batch.set(db.collection(C.settlement).doc(caller.schoolId), {
++    subaccountCode, bankCode: d.bankCode, accountLast4: last4, accountName: d.accountName, status: "pending",
++    changedAt: now, changedBy: caller.uid, otpVerifiedAt: now, checkedAt: 0, holdUntil: null, verifiedAt: null, verifiedBy: null, changeLog: [...recent, now].slice(-5),
++  });
++  batch.set(db.collection(C.settings).doc(caller.schoolId), { settlementView: { status: "pending", bankCode: d.bankCode, accountLast4: last4, accountName: d.accountName, holdUntil: null, changedAt: now } }, { merge: true });
++  await batch.commit();
++  await writeAudit({ source: "customer", action: "settlement_saved", entityCode: caller.schoolId, actorUid: caller.uid, outcome: "ok", details: { bankCode: d.bankCode, last4 } });
++  return { ok: true, status: "pending" };
++});
++
++/** Reads Paystack's flag for one pending account and switches collection on once it is verified. */
++async function syncSettlement(schoolId: string, rec: SettlementRecord): Promise<"verified" | "pending"> {
++  const ref = db.collection(C.settlement).doc(schoolId);
++  // Only accounts confirmed by SMS code qualify: each of those has its own, freshly created subaccount.
++  if (!rec.subaccountCode || !rec.otpVerifiedAt) return "pending";
++  const res = await axios.get(`${PAYSTACK_API}/subaccount/${encodeURIComponent(rec.subaccountCode)}`, { headers: headers(), timeout: 15_000 });
++  const sub = res.data?.data as { is_verified?: unknown; active?: unknown } | undefined;
++  const verified = !!sub?.is_verified && sub.active !== false && sub.active !== 0;
++  const switched = await db.runTransaction(async (tx) => {
++    const cur = (await tx.get(ref)).data() as SettlementRecord | undefined;
++    if (cur?.status !== "pending" || cur.subaccountCode !== rec.subaccountCode) return false; // changed meanwhile
++    const now = Date.now();
++    tx.update(ref, verified ? { status: "verified", verifiedAt: now, verifiedBy: "paystack", holdUntil: null, checkedAt: now } : { checkedAt: now });
++    if (verified) tx.set(db.collection(C.settings).doc(schoolId), { settlementView: { status: "verified", holdUntil: null } }, { merge: true });
++    return verified;
++  });
++  if (!switched) return "pending";
++  await writeAudit({ source: "customer", action: "settlement_verified", entityCode: schoolId, outcome: "ok" });
++  try {
++    const [school, settings] = await db.getAll(db.collection(C.schools).doc(schoolId), db.collection(C.settings).doc(schoolId));
++    const phone = normalizeSmsPhone(String(school.get("adminPhone") || ""));
++    const next = Number.isInteger(settings.get("parentSharePct")) ? "Fee payments are now ON." : "Now choose who pays the transaction cost to switch fee payments on.";
++    if (phone) await sendHostPinnacleSms({ mobile: phone, message: `Shule Yangu: the payout account ending ${rec.accountLast4} is verified. ${next}` });
++  } catch (e) { console.warn("settlement verified SMS failed", e); }
++  return "verified";
++}
++
++/** The "Check now" button. */
++export const checkSettlementStatus = onCall(OPTS, async (request: Req) => {
++  const caller = await requireSchoolAdmin(request.auth);
++  const rec = (await db.collection(C.settlement).doc(caller.schoolId).get()).data() as SettlementRecord | undefined;
++  if (!rec) throw new HttpsError("not-found", "Add your payout account first.");
++  if (rec.status !== "pending") return { ok: true, status: rec.status };
++  if (Date.now() - (rec.checkedAt ?? 0) < LIMIT.recheck) return { ok: true, status: "pending" };
++  try { return { ok: true, status: await syncSettlement(caller.schoolId, rec) }; }
++  catch { throw new HttpsError("unavailable", "We couldn't reach Paystack. Please try again shortly."); }
++});
++
++/** Scheduler job: the longest-unchecked pending accounts first. No pending accounts means no Paystack calls. */
++export async function syncPendingSettlements(): Promise<void> {
++  const snap = await db.collection(C.settlement).where("status", "==", "pending").limit(500).get();
++  const due = snap.docs.map((d) => ({ id: d.id, rec: d.data() as SettlementRecord }))
++    .filter((x) => x.rec.otpVerifiedAt)
++    .sort((a, b) => (a.rec.checkedAt ?? 0) - (b.rec.checkedAt ?? 0))
++    .slice(0, 30);
++  for (let i = 0; i < due.length; i += 5) {
++    await Promise.all(due.slice(i, i + 5).map((x) => syncSettlement(x.id, x.rec).catch((e) => console.error(`settlement check failed for ${x.id}:`, (e as Error).message))));
++  }
++}
+diff --git a/functions/src/index.ts b/functions/src/index.ts
+index 2f2bfd6..f5563d6 100644
+--- a/functions/src/index.ts
++++ b/functions/src/index.ts
+@@ -5,13 +5,13 @@ import axios from "axios";
+ import { planDeskSms, releaseDeskSms, type DeskSmsPlan } from "./deskCommission";
+ import { sendHostPinnacleSms, normalizeSmsPhone as sharedNormalizeSmsPhone, sanitizeSmsText as sharedSanitizeSmsText, containsLink as sharedContainsLink } from "./smsSender";
+ 
+-export { registerReminder10am, registerFinaliseUnmarkedNoon } from "./registerReminders";
++export { registerScheduler } from "./scheduler";
+ export { scanSchoolForConflicts, onStudentWrittenCheckConflicts } from "./conflicts";
+-export { scheduledMessagesPoller } from "./scheduledMessagesPoller";
+ export { createScheduledMessage, editScheduledMessage, stopScheduledMessage, rescheduleCompletedMessage, deleteScheduledMessage, resetSchedulesForNewAcademicYear } from "./scheduleManagement";
+ export { allocateTokensToTeachers } from "./tokenAllocation";
+ export { recheckInsufficientSchedulesOnTopUp } from "./insufficientTokensRecheck";
+-export { saveFeeSettings, listFeeBanks, saveSettlementAccount, reviewSettlement, saveFeeStructure, publishFees, saveStudentFeeOverride } from "./fees/feeCallables";
++export { saveFeeSettings, saveFeeStructure, publishFees, saveStudentFeeOverride } from "./fees/feeCallables";
++export { listFeeBanks, requestSettlementOtp, saveSettlementAccount, checkSettlementStatus } from "./fees/settlement";
+ export { saveSchoolBranding, saveSchoolLogo, removeSchoolLogo, adminRequestFeePayment, sendFeeStructureSms, autoApplyFees } from "./fees/feeExtras";
+ 
+ if (!admin.apps.length) {
+diff --git a/functions/src/registerReminders.ts b/functions/src/registerReminders.ts
+index ff9b95a..8171619 100644
+--- a/functions/src/registerReminders.ts
++++ b/functions/src/registerReminders.ts
+@@ -1,5 +1,3 @@
+-import { REGISTER_SECRETS_BUNDLE } from "./fees/secrets";
+-import { onSchedule } from "firebase-functions/scheduler";
+ import * as admin from "firebase-admin";
+ import { isDateBlockedForSchool, todayEAT, BoardingType } from "./kenyanHolidays";
+ import { sendHostPinnacleSms, normalizeSmsPhone } from "./smsSender";
+@@ -67,48 +65,45 @@ async function findUnmarkedClassesBySchool(): Promise<Map<string, { school: Scho
+  * listing every unmarked class school-wide. This bundling is deliberate — see issue #7's
+  * "avoid spamming" requirement.
+  */
+-export const registerReminder10am = onSchedule(
+-  { schedule: "0 10 * * *", timeZone: "Africa/Nairobi", region: "europe-west1", memory: "256MiB", timeoutSeconds: 300, secrets: [REGISTER_SECRETS_BUNDLE] },
+-  async () => {
+-    const bySchool = await findUnmarkedClassesBySchool();
+-
+-    for (const [schoolId, { school, classes }] of bySchool) {
+-      // Teachers — bundled per teacher. Firestore `in` supports up to 30 values; schools with
+-      // more unmarked classes than that in one day are effectively not using registers at all,
+-      // so the first 30 is a reasonable cap rather than a real limitation.
+-      const assignSnap = await db.collection("teacherAssignments")
+-        .where("schoolId", "==", schoolId)
+-        .where("active", "==", true)
+-        .where("classCode", "in", classes.slice(0, 30))
+-        .get();
+-
+-      const byTeacher = new Map<string, { name: string; classes: string[] }>();
+-      assignSnap.docs.forEach(d => {
+-        const a = d.data() as TeacherAssignmentDoc;
+-        const entry = byTeacher.get(a.teacherUid) || { name: a.teacherName, classes: [] };
+-        entry.classes.push(a.classCode);
+-        byTeacher.set(a.teacherUid, entry);
+-      });
++export async function sendRegisterReminders(): Promise<void> {
++  const bySchool = await findUnmarkedClassesBySchool();
++
++  for (const [schoolId, { school, classes }] of bySchool) {
++    // Teachers — bundled per teacher. Firestore `in` supports up to 30 values; schools with
++    // more unmarked classes than that in one day are effectively not using registers at all,
++    // so the first 30 is a reasonable cap rather than a real limitation.
++    const assignSnap = await db.collection("teacherAssignments")
++      .where("schoolId", "==", schoolId)
++      .where("active", "==", true)
++      .where("classCode", "in", classes.slice(0, 30))
++      .get();
++
++    const byTeacher = new Map<string, { name: string; classes: string[] }>();
++    assignSnap.docs.forEach(d => {
++      const a = d.data() as TeacherAssignmentDoc;
++      const entry = byTeacher.get(a.teacherUid) || { name: a.teacherName, classes: [] };
++      entry.classes.push(a.classCode);
++      byTeacher.set(a.teacherUid, entry);
++    });
++
++    for (const [teacherUid, info] of byTeacher) {
++      const userSnap = await db.collection("users").doc(teacherUid).get();
++      const teacher = userSnap.data() as UserDoc | undefined;
++      if (!teacher?.phone) continue;
++      const msg = `MyRegister: today's register for ${info.classes.join(', ')} at ${school.name} isn't marked yet. Please mark it when you can.`;
++      await sendReminderSms(normalizeSmsPhone(teacher.phone), msg);
++    }
+ 
+-      for (const [teacherUid, info] of byTeacher) {
+-        const userSnap = await db.collection("users").doc(teacherUid).get();
+-        const teacher = userSnap.data() as UserDoc | undefined;
+-        if (!teacher?.phone) continue;
+-        const msg = `MyRegister: today's register for ${info.classes.join(', ')} at ${school.name} isn't marked yet. Please mark it when you can.`;
+-        await sendReminderSms(normalizeSmsPhone(teacher.phone), msg);
+-      }
+-
+-      // Admin(s) — one consolidated SMS, not one per unmarked class.
+-      const adminPhone = school.adminPhone || school.phone;
+-      if (adminPhone) {
+-        const msg = `MyRegister: ${classes.length} class(es) at ${school.name} haven't marked today's register — ${classes.join(', ')}.`;
+-        await sendReminderSms(normalizeSmsPhone(adminPhone), msg);
+-      }
++    // Admin(s) — one consolidated SMS, not one per unmarked class.
++    const adminPhone = school.adminPhone || school.phone;
++    if (adminPhone) {
++      const msg = `MyRegister: ${classes.length} class(es) at ${school.name} haven't marked today's register — ${classes.join(', ')}.`;
++      await sendReminderSms(normalizeSmsPhone(adminPhone), msg);
+     }
++  }
+ 
+-    console.log(`registerReminder10am: ${bySchool.size} school(s) had unmarked classes.`);
+-  },
+-);
++  console.log(`registerReminder: ${bySchool.size} school(s) had unmarked classes.`);
++}
+ 
+ /**
+  * 12:00 EAT daily — anything STILL unmarked is written as an explicit `unmarked` register
+@@ -116,50 +111,47 @@ export const registerReminder10am = onSchedule(
+  * `locked: false` means a teacher can still mark it properly later in the day — this only
+  * records that it was NOT marked in time, it doesn't close the class out.
+  */
+-export const registerFinaliseUnmarkedNoon = onSchedule(
+-  { schedule: "0 12 * * *", timeZone: "Africa/Nairobi", region: "europe-west1", memory: "256MiB", timeoutSeconds: 300 },
+-  async () => {
+-    const bySchool = await findUnmarkedClassesBySchool();
+-    const today = todayEAT();
+-    let written = 0;
+-
+-    for (const [schoolId, { classes }] of bySchool) {
+-      for (const classCode of classes) {
+-        const regId = `${schoolId}_${classCode}_${today}`.replace(/\s/g, "_");
+-        const regRef = db.collection("registers").doc(regId);
+-        // Re-check right before writing — a teacher may have marked it between the scan above
+-        // and this write running.
+-        const regSnap = await regRef.get();
+-        if (regSnap.exists) continue;
+-
+-        const studentsSnap = await db.collection("students")
+-          .where("schoolId", "==", schoolId).where("classCode", "==", classCode).get();
+-        const total = studentsSnap.size;
+-
+-        await regRef.set({
++export async function finaliseUnmarkedRegisters(): Promise<void> {
++  const bySchool = await findUnmarkedClassesBySchool();
++  const today = todayEAT();
++  let written = 0;
++
++  for (const [schoolId, { classes }] of bySchool) {
++    for (const classCode of classes) {
++      const regId = `${schoolId}_${classCode}_${today}`.replace(/\s/g, "_");
++      const regRef = db.collection("registers").doc(regId);
++      // Re-check right before writing — a teacher may have marked it between the scan above
++      // and this write running.
++      const regSnap = await regRef.get();
++      if (regSnap.exists) continue;
++
++      const studentsSnap = await db.collection("students")
++        .where("schoolId", "==", schoolId).where("classCode", "==", classCode).get();
++      const total = studentsSnap.size;
++
++      await regRef.set({
++        date: today, classCode, schoolId,
++        savedBy: "system", savedAt: new Date().toISOString(),
++        locked: false, present: 0, absent: 0, late: 0, excused: 0, unmarked: total, total,
++        autoUnmarked: true,
++      });
++
++      const batch = db.batch();
++      studentsSnap.docs.forEach(sdoc => {
++        const s = sdoc.data() as any;
++        const attRef = db.collection("attendance").doc(`${regId}_${sdoc.id}`);
++        batch.set(attRef, {
++          studentId: sdoc.id, studentName: s.name, admissionNo: s.admissionNo,
+           date: today, classCode, schoolId,
+-          savedBy: "system", savedAt: new Date().toISOString(),
+-          locked: false, present: 0, absent: 0, late: 0, excused: 0, unmarked: total, total,
++          status: "unmarked", note: "",
++          savedBy: "system", savedAt: new Date().toISOString(), locked: false,
+           autoUnmarked: true,
+         });
+-
+-        const batch = db.batch();
+-        studentsSnap.docs.forEach(sdoc => {
+-          const s = sdoc.data() as any;
+-          const attRef = db.collection("attendance").doc(`${regId}_${sdoc.id}`);
+-          batch.set(attRef, {
+-            studentId: sdoc.id, studentName: s.name, admissionNo: s.admissionNo,
+-            date: today, classCode, schoolId,
+-            status: "unmarked", note: "",
+-            savedBy: "system", savedAt: new Date().toISOString(), locked: false,
+-            autoUnmarked: true,
+-          });
+-        });
+-        await batch.commit();
+-        written++;
+-      }
++      });
++      await batch.commit();
++      written++;
+     }
++  }
+ 
+-    console.log(`registerFinaliseUnmarkedNoon: wrote ${written} unmarked register(s).`);
+-  },
+-);
++  console.log(`registerFinalise: wrote ${written} unmarked register(s).`);
++}
+diff --git a/functions/src/scheduledMessagesPoller.ts b/functions/src/scheduledMessagesPoller.ts
+index 73ab509..21c537c 100644
+--- a/functions/src/scheduledMessagesPoller.ts
++++ b/functions/src/scheduledMessagesPoller.ts
+@@ -1,5 +1,3 @@
+-import { REGISTER_SECRETS_BUNDLE } from "./fees/secrets";
+-import { onSchedule } from "firebase-functions/scheduler";
+ import * as admin from "firebase-admin";
+ import { ScheduledMessage, calcScheduleOccurrenceTokenCost } from "./scheduleTypes";
+ import { isDateBlockedForSchool, BoardingType } from "./kenyanHolidays";
+@@ -219,25 +217,22 @@ async function finaliseSchedule(
+   });
+ }
+ 
+-export const scheduledMessagesPoller = onSchedule(
+-  { schedule: "every 10 minutes", timeZone: "Africa/Nairobi", region: "europe-west1", memory: "256MiB", timeoutSeconds: 300, secrets: [REGISTER_SECRETS_BUNDLE] },
+-  async () => {
+-    const nowIso = new Date().toISOString();
+-    const dueSnap = await db.collection("scheduledMessages")
+-      .where("status", "==", "active")
+-      .where("nextRunAt", "<=", nowIso)
+-      .limit(200) // safety cap per poll cycle — remaining due schedules pick up next cycle 10 min later
+-      .get();
+-
+-    let processed = 0;
+-    for (const doc of dueSnap.docs) {
+-      try {
+-        await processSchedule(doc);
+-        processed++;
+-      } catch (err: any) {
+-        console.error(`scheduledMessagesPoller: failed processing ${doc.id}:`, err?.message || err);
+-      }
++export async function runDueScheduledMessages(): Promise<void> {
++  const nowIso = new Date().toISOString();
++  const dueSnap = await db.collection("scheduledMessages")
++    .where("status", "==", "active")
++    .where("nextRunAt", "<=", nowIso)
++    .limit(200) // safety cap per poll cycle — remaining due schedules pick up next cycle 10 min later
++    .get();
++
++  let processed = 0;
++  for (const doc of dueSnap.docs) {
++    try {
++      await processSchedule(doc);
++      processed++;
++    } catch (err: any) {
++      console.error(`scheduledMessages: failed processing ${doc.id}:`, err?.message || err);
+     }
+-    console.log(`scheduledMessagesPoller: processed ${processed}/${dueSnap.size} due schedule(s).`);
+-  },
+-);
++  }
++  console.log(`scheduledMessages: processed ${processed}/${dueSnap.size} due schedule(s).`);
++}
+diff --git a/functions/src/scheduler.ts b/functions/src/scheduler.ts
+new file mode 100644
+index 0000000..a174b42
+--- /dev/null
++++ b/functions/src/scheduler.ts
+@@ -0,0 +1,53 @@
++/**
++ * The ONE scheduler. It ticks every 10 minutes (Nairobi time) and runs the due jobs together; a failing job never stops the others.
++ * Daily jobs are claimed in Firestore before they run, so a repeated tick can never send the same SMS twice.
++ * To add a job: write an exported async function and add one line below.
++ */
++import { onSchedule } from "firebase-functions/scheduler";
++import * as admin from "firebase-admin";
++import { REGISTER_SECRETS_BUNDLE } from "./fees/secrets";
++import { syncPendingSettlements } from "./fees/settlement";
++import { sendRegisterReminders, finaliseUnmarkedRegisters } from "./registerReminders";
++import { runDueScheduledMessages } from "./scheduledMessagesPoller";
++
++/** Nairobi is UTC+3 all year. */
++export function eatClock(now: number): { day: string; minutes: number } {
++  const d = new Date(now + 3 * 3_600_000);
++  return { day: d.toISOString().slice(0, 10), minutes: d.getUTCHours() * 60 + d.getUTCMinutes() };
++}
++
++/** `from` / `until` are minutes after midnight, Nairobi time. Outside the window the job waits for tomorrow. */
++export const DAILY_JOBS = [
++  { name: "registerReminder", from: 10 * 60, until: 11 * 60, run: sendRegisterReminders },
++  { name: "registerFinalise", from: 12 * 60, until: 24 * 60, run: finaliseUnmarkedRegisters },
++];
++
++async function claimDaily(name: string, day: string): Promise<boolean> {
++  const db = admin.firestore();
++  const ref = db.collection("scheduler_state").doc(name);
++  return db.runTransaction(async (tx) => {
++    if ((await tx.get(ref)).get("lastDay") === day) return false;
++    tx.set(ref, { lastDay: day, claimedAt: Date.now() });
++    return true;
++  });
++}
++
++async function runJob(name: string, job: () => Promise<void>): Promise<void> {
++  const started = Date.now();
++  try { await job(); console.log(`job ${name}: done in ${Date.now() - started}ms`); }
++  catch (e) { console.error(`job ${name} failed:`, (e as Error)?.message || e); }
++}
++
++export const registerScheduler = onSchedule(
++  { schedule: "*/10 * * * *", timeZone: "Africa/Nairobi", region: "europe-west1", memory: "512MiB", timeoutSeconds: 540, maxInstances: 1, secrets: [REGISTER_SECRETS_BUNDLE] },
++  async () => {
++    const { day, minutes } = eatClock(Date.now());
++    // Side by side, so a long reminder run never eats into the time the other jobs have.
++    await Promise.all([
++      runJob("settlementSync", syncPendingSettlements),
++      runJob("scheduledMessages", runDueScheduledMessages),
++      ...DAILY_JOBS.filter((j) => minutes >= j.from && minutes < j.until)
++        .map((j) => runJob(j.name, async () => { if (await claimDaily(j.name, day)) await j.run(); })),
++    ]);
++  },
++);
+diff --git a/scripts/move-secrets.sh b/scripts/move-secrets.sh
+index 8dca7ef..bd3f241 100644
+--- a/scripts/move-secrets.sh
++++ b/scripts/move-secrets.sh
+@@ -5,7 +5,7 @@
+ set -euo pipefail
+ PROJECT="my-register-728ff"
+ NAMES="HP_SMS_USERID HP_SMS_PASSWORD HP_SMS_APIKEY HP_SMS_SENDERID PAYSTACK_SECRET_KEY OTP_PEPPER"
+-FUNCTIONS="registerReminder10am scheduledMessagesPoller recheckInsufficientSchedulesOnTopUp listFeeBanks saveSettlementAccount adminRequestFeePayment sendFeeStructureSms sendSms chargeSmsTopUp deskdelegate sendPhoneOtp verifyPhoneOtp"
++FUNCTIONS="registerScheduler requestSettlementOtp checkSettlementStatus recheckInsufficientSchedulesOnTopUp listFeeBanks saveSettlementAccount adminRequestFeePayment sendFeeStructureSms sendSms chargeSmsTopUp deskdelegate sendPhoneOtp verifyPhoneOtp"
+ umask 077
+ TMP=".secrets-tmp.$$"; ERR=".secrets-err.$$"
+ trap 'rm -f "$TMP" "$ERR"' EXIT
+diff --git a/src/components/FeesPanel.tsx b/src/components/FeesPanel.tsx
+index 4e52b17..74eedfb 100644
+--- a/src/components/FeesPanel.tsx
++++ b/src/components/FeesPanel.tsx
+@@ -3,7 +3,7 @@ import { previewTable } from '../shared/feeMath';
+ import { levelOf, streamsOfLevel } from '../shared/classLevels';
+ import {
+   Bank, FeeItem, FeePayment, FeeSettings, FeeStructure, StudentAccount, getFeeSettings, listAccounts, listFeeBanks, listPayments, listStructures,
+-  publishFees, saveFeeSettings, saveFeeStructure, saveSettlementAccount, saveStudentFeeOverride,
++  publishFees, saveFeeSettings, saveFeeStructure, saveSettlementAccount, saveStudentFeeOverride, requestSettlementOtp, checkSettlementStatus,
+   Branding, adminRequestFeePayment, getBranding, getPaymentStatus, getStudentPhone, removeSchoolLogo, saveSchoolBranding, saveSchoolLogo, sendFeeStructureSms,
+ } from '../services/feesService';
+ 
+@@ -37,7 +37,7 @@ export default function FeesPanel({ schoolId, classes, levels, yearLabel, toast
+     <div>
+       <div className="notice" style={{ marginBottom: 12, borderLeft: `3px solid ${ready ? 'var(--mint)' : 'var(--gold)'}` }}>
+         {ready ? <>Fee collection is <b>ON</b>. Parents pay with the school code <b>SY-{settings.payCode}</b>.</>
+-          : <>Fee collection is <b>OFF</b>. Finish Setup: {settings.parentSharePct === undefined ? 'choose who pays the transaction cost; ' : ''}{!settings.settlementView ? 'add the school payout account; ' : settings.settlementView.status !== 'verified' ? 'wait for Desk to verify the payout account; ' : 'the 24-hour security hold is still running; '}then publish fees.</>}
++          : <>Fee collection is <b>OFF</b>. Finish Setup: {settings.parentSharePct === undefined ? 'choose who pays the transaction cost; ' : ''}{!settings.settlementView ? 'add the school payout account; ' : settings.settlementView.status !== 'verified' ? 'wait for Paystack to verify the payout account; ' : 'the security hold is still running; '}then publish fees.</>}
+       </div>
+       <div style={{ display: 'flex', gap: 6, overflowX: 'auto', marginBottom: 12 }}>
+         {(['setup', 'structure', 'accounts', 'payments'] as Tab[]).map(t => (
+@@ -123,36 +123,61 @@ function SettlementCard({ settings, onSaved, toast }: { settings: FeeSettings; o
+   const [banks, setBanks] = useState<Bank[] | null>(null);
+   const [open, setOpen] = useState(!v);
+   const [bank, setBank] = useState(''); const [num, setNum] = useState(''); const [name, setName] = useState('');
++  const [sentTo, setSentTo] = useState(''); const [code, setCode] = useState('');
+   const [busy, setBusy] = useState(false);
+   useEffect(() => { if (open && !banks) listFeeBanks({}).then(r => setBanks(r.banks)).catch(e => toast(errMsg(e))); }, [open, banks, toast]);
+-  async function save() {
++
++  const isTill = bank === 'MPTILL';
++  const valid = !!bank && num.length >= (isTill ? 5 : 4) && name.trim().length >= 3;
++  const details = { bankCode: bank, accountNumber: num, accountName: name.trim() };
++  // A code only works for the details it was sent for, so editing any field starts again.
++  const edit = (set: (s: string) => void) => (value: string) => { set(value); setSentTo(''); setCode(''); };
++  const close = () => { setOpen(false); setSentTo(''); setCode(''); setNum(''); };
++
++  async function run(step: () => Promise<void>) {
+     setBusy(true);
+-    try { await saveSettlementAccount({ bankCode: bank, accountNumber: num, accountName: name }); toast('Saved. Desk will verify the account.'); setNum(''); setOpen(false); await onSaved(); } catch (e) { toast(errMsg(e)); }
++    try { await step(); } catch (e) { toast(errMsg(e)); }
+     setBusy(false);
+   }
+-  const hold = v?.holdUntil && v.holdUntil > Date.now() ? Math.ceil((v.holdUntil - Date.now()) / 3_600_000) : 0;
++  const send = () => run(async () => { const r = await requestSettlementOtp(details); setSentTo(r.sentTo); setCode(''); toast('Code sent.'); });
++  const confirm = () => run(async () => { await saveSettlementAccount({ ...details, code }); close(); toast('Saved. Waiting for Paystack verification.'); await onSaved(); });
++  const check = () => run(async () => {
++    const r = await checkSettlementStatus({});
++    toast(r.status === 'verified' ? 'Account verified.' : 'Not verified yet. We keep checking automatically.');
++    await onSaved();
++  });
++
+   return (
+     <div className="card">
+       <div className="card-header"><div className="card-title">School payout account</div>
+-        {v && <span className={`tag ${v.status === 'verified' ? 'tag-mint' : v.status === 'rejected' ? 'tag-red' : 'tag-gold'}`}>{v.status === 'verified' ? 'Verified' : v.status === 'rejected' ? 'Rejected' : 'Awaiting Desk'}</span>}
++        {v && <span className={`tag ${v.status === 'verified' ? 'tag-mint' : v.status === 'rejected' ? 'tag-red' : 'tag-gold'}`}>{v.status === 'verified' ? 'Verified' : v.status === 'rejected' ? 'Rejected' : 'Awaiting verification'}</span>}
+       </div>
+       <div className="card-body">
+         {v && !open && (<>
+           <p style={{ fontSize: 13 }}><b>{v.accountName}</b><br />Account ending {v.accountLast4}</p>
+-          {hold > 0 && <p style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 6 }}>Security hold: fees can be collected in about {hold} hour{hold === 1 ? '' : 's'} once verified.</p>}
+-          <button className="btn-secondary" style={{ marginTop: 10 }} onClick={() => setOpen(true)}>Change account</button>
++          {v.status === 'pending' && <p style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 6 }}>Samuhia verifies the account with Paystack. Fee payments switch on automatically and you get an SMS.</p>}
++          <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
++            {v.status === 'pending' && <button className="btn-primary" disabled={busy} onClick={check}>{busy ? 'Checking…' : 'Check now'}</button>}
++            <button className="btn-secondary" onClick={() => setOpen(true)}>Change account</button>
++          </div>
+         </>)}
+         {open && (<>
+-          <p style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 10 }}>Fees are paid straight into this account. Use the school's own bank account or M-PESA Paybill/Till. Any change pauses collection until Desk re-verifies it, and an SMS alert is sent to the school phone.</p>
+-          <div className="form-group"><label className="form-label">Bank or M-PESA</label>
+-            <select className="form-select" value={bank} onChange={e => setBank(e.target.value)}>
++          <p style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 10 }}>Fees are paid straight into this account. Use the school's own bank account or M-PESA Till. We confirm changes with a code sent to the school admin's phone, and collection pauses until the new account is verified.</p>
++          <div className="form-group"><label className="form-label">Bank or M-PESA Till</label>
++            <select className="form-select" value={bank} onChange={e => edit(setBank)(e.target.value)}>
+               <option value="">{banks ? 'Choose…' : 'Loading…'}</option>{banks?.map(b => <option key={b.code} value={b.code}>{b.name}</option>)}
+             </select></div>
+-          <div className="form-group"><label className="form-label">Account / Paybill / Till number</label><input className="form-input" inputMode="numeric" value={num} onChange={e => setNum(e.target.value.replace(/\D/g, '').slice(0, 20))} /></div>
+-          <div className="form-group"><label className="form-label">Account name (as registered)</label><input className="form-input" value={name} maxLength={80} onChange={e => setName(e.target.value)} placeholder="e.g. Greenfield Primary School" /></div>
++          <div className="form-group"><label className="form-label">{isTill ? 'Till number' : 'Account number'}</label><input className="form-input" inputMode="numeric" value={num} onChange={e => edit(setNum)(e.target.value.replace(/\D/g, '').slice(0, isTill ? 8 : 20))} /></div>
++          <div className="form-group"><label className="form-label">Account name (as registered)</label><input className="form-input" value={name} maxLength={80} onChange={e => edit(setName)(e.target.value)} placeholder="e.g. Greenfield Primary School" /></div>
++          {sentTo && (
++            <div className="form-group"><label className="form-label">6-digit code sent to {sentTo}</label>
++              <input className="form-input" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} />
++              <button type="button" onClick={send} disabled={busy} style={{ marginTop: 6, background: 'none', border: 0, color: 'var(--mint)', cursor: 'pointer' }}>Send a new code</button>
++            </div>
++          )}
+           <div style={{ display: 'flex', gap: 8 }}>
+-            {v && <button className="btn-secondary" style={{ flex: 1 }} onClick={() => setOpen(false)}>Cancel</button>}
+-            <button className="btn-primary" style={{ flex: 2 }} disabled={busy || !bank || num.length < 4 || name.trim().length < 3} onClick={save}>{busy ? 'Saving…' : 'Save account'}</button>
++            {v && <button className="btn-secondary" style={{ flex: 1 }} onClick={close}>Cancel</button>}
++            <button className="btn-primary" style={{ flex: 2 }} disabled={busy || !valid || (!!sentTo && code.length !== 6)} onClick={sentTo ? confirm : send}>{busy ? 'Please wait…' : sentTo ? 'Confirm and save' : 'Send code to admin phone'}</button>
+           </div>
+         </>)}
+       </div>
+diff --git a/src/services/feesService.ts b/src/services/feesService.ts
+index fa270ed..c33817a 100644
+--- a/src/services/feesService.ts
++++ b/src/services/feesService.ts
+@@ -13,10 +13,13 @@ export interface FeeCharge { name: string; termKey: string; amountMinor: number;
+ export interface StudentAccount { id: string; studentId: string; studentName: string; admissionNo: string; classCode: string; charges: Record<string, FeeCharge>; owedMinor: number; creditMinor: number; paidMinor?: number }
+ export interface FeePayment { id: string; studentId: string; status: string; feeMinor: number; chargeMinor: number; createdAt: number; receiptNo?: string; payerPhone?: string }
+ export interface Bank { name: string; code: string; type: string }
++export interface PayoutDetails { bankCode: string; accountNumber: string; accountName: string }
+ 
+ export const saveFeeSettings = call<{ parentSharePct: number }, { ok: true; payCode: string }>('saveFeeSettings');
+ export const listFeeBanks = call<Record<string, never>, { banks: Bank[] }>('listFeeBanks');
+-export const saveSettlementAccount = call<{ bankCode: string; accountNumber: string; accountName: string }, { ok: true; status: string; holdUntil: number }>('saveSettlementAccount');
++export const requestSettlementOtp = call<PayoutDetails, { ok: true; sentTo: string }>('requestSettlementOtp');
++export const saveSettlementAccount = call<PayoutDetails & { code: string }, { ok: true; status: string }>('saveSettlementAccount');
++export const checkSettlementStatus = call<Record<string, never>, { ok: true; status: SettlementView['status'] }>('checkSettlementStatus');
+ export const saveFeeStructure = call<{ termKey: string; classCode: string; items: FeeItem[]; dueDate: string }, { ok: true }>('saveFeeStructure');
+ export const publishFees = call<{ termKey: string; classCode?: string }, { ok: true; classes: number; students: number }>('publishFees');
+ export const saveStudentFeeOverride = call<Record<string, unknown>, { ok: true }>('saveStudentFeeOverride');
+-- 
+2.43.0
+

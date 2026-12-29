@@ -5,7 +5,7 @@ import { levelOf } from '../shared/classLevels';
 import {
   Bank, FeePayment, FeeSettings, FeeStructure, StudentAccount, getFeeSettings, listAccounts, listFeeBanks, listPayments, listStructures,
   saveFeeSettings, saveSettlementAccount, saveStudentFeeOverride, requestSettlementOtp, checkSettlementStatus,
-  Branding, adminRequestFeePayment, getBranding, getPaymentStatus, getStudentPhone, removeSchoolLogo, saveSchoolBranding, saveSchoolLogo,
+  Branding, adminRequestFeePayment, getBranding, getPaymentStatus, getStudentPhone, removeSchoolLogo, createSigningLink, saveSchoolBranding, saveSchoolLogo,
 } from '../services/feesService';
 import { getFeePolicy, listBursars, type StaffMember } from '../services/financeService';
 import { EMPTY_POLICY, type FeePolicy } from '../shared/feeBooks';
@@ -334,6 +334,11 @@ function BrandingCard({ schoolId, toast }: { schoolId: string; toast: (m: string
   useEffect(() => { void getBranding(schoolId).then(x => { setB(v => ({ ...v, ...Object.fromEntries(Object.entries(x).filter(([, val]) => typeof val === 'string')) })); setHasLogo(!!x.hasLogo); }).catch(() => undefined); }, [schoolId]);
   const set = (k: keyof typeof b) => (e: { target: { value: string } }) => setB({ ...b, [k]: e.target.value });
   async function save() { setBusy(true); try { await saveSchoolBranding(b); toast('Saved.'); } catch (e) { toast(errMsg(e)); } setBusy(false); }
+  async function openSigning() {
+    const tab = window.open('', '_blank'); // opened during the click so it is not blocked
+    try { const { url } = await createSigningLink({}); if (tab) tab.location.href = url; else window.location.assign(url); }
+    catch (e) { tab?.close(); toast(errMsg(e)); }
+  }
   function pick(file: File | undefined) {
     if (!file) return;
     if (file.size > 500 * 1024) return toast('That logo is larger than 500 KB. Please use a smaller image.');
@@ -350,6 +355,8 @@ function BrandingCard({ schoolId, toast }: { schoolId: string; toast: (m: string
   return (
     <div className="card" style={{ marginTop: 12 }}>
       <div className="card-header"><div className="card-title">Receipts and documents (your branding)</div></div>
+      <div style={{ padding: '10px 14px' }}><button className="btn-secondary" onClick={openSigning}>Signature &amp; school stamp</button>
+        <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 4 }}>Opens a secure page. We text you a code first.</div></div>
       <div className="card-body">
         <p style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 10 }}>Receipts and fee structures carry your school's name and colours. Upload a clean logo (PNG, JPG or WebP, up to 500 KB). Without one, we design the header from your details and colour.</p>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 12, borderBottom: `3px solid ${b.accent}`, marginBottom: 12 }}>

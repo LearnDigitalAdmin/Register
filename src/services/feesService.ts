@@ -42,6 +42,7 @@ export async function listPayments(schoolId: string): Promise<FeePayment[]> {
 }
 
 export interface Branding { displayName?: string; tagline?: string; address?: string; phone?: string; email?: string; accent?: string; footerNote?: string; hasLogo?: boolean }
+export const createSigningLink = call<Record<string, never>, { url: string }>('createSigningLink');
 export const saveSchoolBranding = call<Required<Omit<Branding, 'hasLogo'>>, { ok: true }>('saveSchoolBranding');
 export const saveSchoolLogo = call<{ base64: string }, { ok: true }>('saveSchoolLogo');
 export const removeSchoolLogo = call<Record<string, never>, { ok: true }>('removeSchoolLogo');
