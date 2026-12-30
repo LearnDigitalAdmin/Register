@@ -8,10 +8,10 @@
     <meta http-equiv="X-UA-Compatible" content="IE=edge" />
 
     <!-- ── Primary SEO ──────────────────────────────────────────────────── -->
-    <title>MyRegister – Kenya's School Register & Parent SMS Platform | by Samuhia (Samuhia)</title>
-    <meta name="description" content="MyRegister by Samuhia (Samuhia) is Kenya's smartest school register. Digital attendance marking, instant SMS to parents, CBC & 8-4-4 analytics, and M-Pesa token top-up. Free platform for Kenyan schools in Nairobi, Nakuru, Mombasa, Kisumu and beyond." />
-    <meta name="keywords" content="school register Kenya, Samuhia, Samuhia, myregister, who is Samuhia, Samuhia SMS, school attendance Kenya, CBC school system, 8-4-4 school register, SMS parent notifications Kenya, parent SMS notification app Kenya, digital register Kenya, attendance tracking Kenya, class register app Kenya, school management system Kenya, M-Pesa school payments, Kenyan school software, primary school register Kenya, teacher attendance app Kenya, Nakuru school, Nairobi school software, parent notification system Kenya" />
-    <meta name="author" content="Samuhia (Samuhia)" />
+    <title>Shule Yangu: Free School Register, Fees & Parent SMS in Kenya</title>
+    <meta name="description" content="Free school software for Kenya: attendance register, parent SMS, M-PESA fee collection, receipts and bursar accounts. No subscription. Calculate your costs." />
+    <meta name="keywords" content="free school management system Kenya, school fees M-PESA, school register Kenya, parent SMS, bursar fee accounting, CBC school software, Shule Yangu, MyRegister" />
+    <meta name="author" content="Samuhia" />
     <meta name="publisher" content="Samuhia" />
     <meta name="copyright" content="© 2026 Samuhia" />
     <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1" />
@@ -30,24 +30,24 @@
 
     <!-- ── Open Graph (Facebook, WhatsApp, LinkedIn) ───────────────────── -->
     <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="MyRegister" />
-    <meta property="og:title" content="MyRegister – Kenya's School Register & Parent SMS Platform" />
-    <meta property="og:description" content="Digital attendance, instant parent SMS & CBC analytics. Free for Kenyan schools. Built by Samuhia — a Samuhia product. Top up via M-Pesa." />
+    <meta property="og:site_name" content="Shule Yangu" />
+    <meta property="og:title" content="Shule Yangu: Free School Register, Fees & Parent SMS in Kenya" />
+    <meta property="og:description" content="Free school software for Kenya: attendance register, parent SMS, M-PESA fee collection, receipts and bursar accounts. No subscription. Calculate your costs." />
     <meta property="og:url" content="https://myregister.co.ke/" />
     <meta property="og:image" content="https://myregister.co.ke/og-image.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="MyRegister – Kenya school register showing attendance dashboard with green mint theme" />
+    <meta property="og:image:alt" content="Shule Yangu: free school register, fees and parent SMS" />
     <meta property="og:locale" content="en_KE" />
 
     <!-- ── Twitter / X Card ─────────────────────────────────────────────── -->
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:site" content="@myregisterke" />
     <meta name="twitter:creator" content="@samuhia" />
-    <meta name="twitter:title" content="MyRegister – Kenya's School Register & Parent SMS Platform" />
-    <meta name="twitter:description" content="Digital attendance, instant parent SMS & CBC analytics. Free for Kenyan schools. Built by Samuhia — a Samuhia product." />
+    <meta name="twitter:title" content="Shule Yangu: Free School Register, Fees & Parent SMS in Kenya" />
+    <meta name="twitter:description" content="Free school software for Kenya: attendance register, parent SMS, M-PESA fee collection, receipts and bursar accounts. No subscription. Calculate your costs." />
     <meta name="twitter:image" content="https://myregister.co.ke/og-image.png" />
-    <meta name="twitter:image:alt" content="MyRegister dashboard screenshot" />
+    <meta name="twitter:image:alt" content="Shule Yangu: free school register, fees and parent SMS" />
 
     <!-- ── PWA / App Meta ───────────────────────────────────────────────── -->
     <link rel="manifest" href="/manifest.json" />
@@ -78,173 +78,112 @@
     <link rel="icon" type="image/png" sizes="16x16" href="/icons/favicon-16x16.png" />
     <link rel="shortcut icon" href="/favicon.ico" />
 
-    <!-- ── Structured Data: Organization ───────────────────────────────── -->
+    <!-- ── Structured data (FAQ text mirrors src/landing/faq.ts) ──────── -->
     <script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@graph": [
+  {
+   "@type": "Organization",
+   "@id": "https://myregister.co.ke/#org",
+   "name": "Samuhia",
+   "url": "https://samuhia.co.ke",
+   "logo": "https://myregister.co.ke/icons/sy/icon-512.png",
+   "email": "info@samuhia.co.ke",
+   "areaServed": "KE"
+  },
+  {
+   "@type": "WebSite",
+   "name": "Shule Yangu",
+   "alternateName": "MyRegister",
+   "url": "https://myregister.co.ke/",
+   "inLanguage": "en-KE",
+   "publisher": {
+    "@id": "https://myregister.co.ke/#org"
+   }
+  },
+  {
+   "@type": "SoftwareApplication",
+   "name": "Shule Yangu",
+   "alternateName": "MyRegister",
+   "applicationCategory": "EducationalApplication",
+   "operatingSystem": "Web, Android, iOS",
+   "url": "https://myregister.co.ke/",
+   "description": "Free school software for Kenya: attendance register, parent SMS, M-PESA fee collection, receipts and bursar accounts. No subscription. Calculate your costs.",
+   "creator": {
+    "@id": "https://myregister.co.ke/#org"
+   },
+   "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "KES",
+    "description": "Free platform. Usage charges: parent SMS, online fee transaction cost and optional ledger downloads."
+   },
+   "featureList": [
+    "Daily attendance register with absence SMS to parents",
+    "School fee collection by M-PESA",
+    "Fee structures and receipts with the school's branding",
+    "Bursar accounts with payment priority and manual payments",
+    "Fee reports by item, class, stream and student",
+    "Excel fee ledgers",
+    "Parent self-service on WhatsApp"
+   ]
+  },
+  {
+   "@type": "FAQPage",
+   "mainEntity": [
     {
-      "@context": "https://schema.org",
-      "@type": "Organization",
-      "name": "Samuhia",
-      "alternateName": ["Samuhia Technologies", "Samuhia", "MyRegister"],
-      "url": "https://myregister.co.ke",
-      "logo": "https://myregister.co.ke/icons/icon-512x512.png",
-      "description": "Samuhia is a Kenyan technology company. MyRegister is its free school register and parent-communication platform for Kenyan schools. Client-facing communication for MyRegister — SMS sender ID, WhatsApp contact and payment checkout — is branded Samuhia.",
-      "brand": {
-        "@type": "Brand",
-        "name": "Samuhia",
-        "description": "Samuhia is Samuhia's client-facing brand for MyRegister: the SMS sender name parents see, the WhatsApp contact identity, and the payment checkout name."
-      },
-      "foundingLocation": {
-        "@type": "Place",
-        "name": "Kenya"
-      },
-      "areaServed": {
-        "@type": "Country",
-        "name": "Kenya"
-      },
-      "sameAs": [
-        "https://myregister.co.ke",
-        "https://samuhia.co.ke"
-      ],
-      "contactPoint": {
-        "@type": "ContactPoint",
-        "contactType": "customer support",
-        "email": "info@samuhia.co.ke",
-        "areaServed": "KE",
-        "availableLanguage": "English"
-      }
-    }
-    </script>
-
-    <!-- ── Structured Data: SoftwareApplication ─────────────────────────── -->
-    <script type="application/ld+json">
+     "@type": "Question",
+     "name": "Is Shule Yangu really free?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Yes. There is no subscription, setup fee or per-student charge. The register, reports, fee structures, fee accounts and bursar logins cost nothing. You pay only for SMS you send, the transaction cost on fees paid online, and Excel ledgers if you download them."
+     }
+    },
     {
-      "@context": "https://schema.org",
-      "@type": "SoftwareApplication",
-      "name": "MyRegister",
-      "alternateName": "My Register Kenya",
-      "applicationCategory": "EducationApplication",
-      "applicationSubCategory": "School Management",
-      "operatingSystem": "Web, Android, iOS",
-      "url": "https://myregister.co.ke",
-      "description": "Kenya's smartest school register. Digital attendance marking, instant SMS to parents, CBC and 8-4-4 curriculum analytics, assignment sharing, and M-Pesa token top-up. Free platform for Kenyan primary and secondary schools, built by Samuhia (a Samuhia product).",
-      "screenshot": "https://myregister.co.ke/screenshots/desktop-dashboard.png",
-      "featureList": [
-        "Digital class register with one-tap attendance marking",
-        "Instant parent SMS the moment a register is saved, sent from Samuhia",
-        "CBC and 8-4-4 curriculum attendance analytics",
-        "Exportable PDF attendance reports",
-        "Multi-class and multi-school support",
-        "School admin and teacher roles",
-        "M-Pesa STK push payment integration",
-        "Works offline as Progressive Web App"
-      ],
-      "offers": {
-        "@type": "Offer",
-        "price": "0",
-        "priceCurrency": "KES",
-        "description": "Free platform. Pay only for SMS tokens via M-Pesa."
-      },
-      "creator": {
-        "@type": "Organization",
-        "name": "Samuhia",
-        "alternateName": ["Samuhia Technologies", "Samuhia"]
-      },
-      "inLanguage": "en-KE",
-      "countriesSupported": "KE",
-      "aggregateRating": {
-        "@type": "AggregateRating",
-        "ratingValue": "4.8",
-        "reviewCount": "12",
-        "bestRating": "5"
-      }
-    }
-    </script>
-
-    <!-- ── Structured Data: WebSite + SearchAction ──────────────────────── -->
-    <script type="application/ld+json">
+     "@type": "Question",
+     "name": "What does an SMS cost?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "One SMS part of up to 140 characters to one number uses 1 token. A token costs KES 0.70 for schools with up to 100 students, KES 0.50 for 101 to 300, and KES 0.40 above 300. Fee receipts use 3 tokens per SMS part. Every new school gets 50 free tokens."
+     }
+    },
     {
-      "@context": "https://schema.org",
-      "@type": "WebSite",
-      "name": "MyRegister",
-      "alternateName": ["Samuhia School Register", "Samuhia MyRegister"],
-      "url": "https://myregister.co.ke",
-      "description": "Kenya's school register and parent communication platform. Built by Samuhia, a Samuhia product.",
-      "inLanguage": "en-KE",
-      "potentialAction": {
-        "@type": "SearchAction",
-        "target": {
-          "@type": "EntryPoint",
-          "urlTemplate": "https://myregister.co.ke/?q={search_term_string}"
-        },
-        "query-input": "required name=search_term_string"
-      }
-    }
-    </script>
-
-    <!-- ── Structured Data: FAQPage (boosts featured snippets) ─────────── -->
-    <script type="application/ld+json">
+     "@type": "Question",
+     "name": "Who pays the cost of an online fee payment?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Your school decides. Parents can carry all of it, the school can absorb all of it, or you split it by any percentage. The cost is Paystack's 1.5% of what the parent pays plus a 0.25% service fee capped at KES 200."
+     }
+    },
     {
-      "@context": "https://schema.org",
-      "@type": "FAQPage",
-      "mainEntity": [
-        {
-          "@type": "Question",
-          "name": "What is MyRegister Kenya?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "MyRegister is a free digital school register platform for Kenyan schools, built by Samuhia, a Samuhia product. It enables teachers to mark daily attendance, send instant SMS notifications to parents, and generate analytics reports for CBC and 8-4-4 curriculum schools."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Who built MyRegister?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "MyRegister was built by Samuhia, a Kenyan technology company. MyRegister is marketed and supported under Samuhia's client-facing brand, Samuhia."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Who is Samuhia? Why did I get an SMS from Samuhia?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Samuhia is the client-facing brand of Samuhia, used for MyRegister. If you received an SMS from Samuhia, it is an automatic attendance alert from your child's school, sent through MyRegister — the free school register app. Samuhia is also the name shown when a school pays for SMS tokens via M-Pesa."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "What is the difference between Samuhia and Samuhia?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Samuhia is the Kenyan technology company that builds and operates MyRegister. Samuhia is Samuhia's client-facing brand name — it is the SMS sender ID, WhatsApp contact name, and payment checkout name that schools and parents actually see. They refer to the same company; Samuhia is simply the public-facing identity."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Is MyRegister free for Kenyan schools?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Yes. The MyRegister platform is completely free for all Kenyan schools — primary and secondary. You only pay for SMS tokens when sending parent notifications, topped up via M-Pesa. Tokens start from KES 0.7 per SMS per parent."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Does MyRegister support CBC and 8-4-4?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Yes. MyRegister is built for both the CBC (Competency Based Curriculum) and the traditional 8-4-4 curriculum. It supports class registers, attendance records, and report formats for both systems."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "How do I send SMS to parents using MyRegister?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Top up your SMS token balance via M-Pesa STK push inside the app. Once you have tokens, you can send plain-text SMS messages to all parents in your school or class at once. 1 SMS (up to 140 characters) to 1 parent costs 1 token."
-          }
-        }
-      ]
+     "@type": "Question",
+     "name": "Do parents need to install an app?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "No. Parents get SMS alerts and receipts, and can use WhatsApp to check balances, pay by M-PESA and fetch receipts."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Can our bursar use it?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Yes. The school admin approves up to two bursars. They set fee priority, record cash and bank payments, send receipts and download ledgers. They cannot change the school's payout account."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Who is Samuhia?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Samuhia builds and runs MyRegister and Shule Yangu. It is also the name schools and parents see on messages and payment prompts."
+     }
     }
+   ]
+  }
+ ]
+}
     </script>
 
     <!-- ── Preconnect for performance ───────────────────────────────────── -->
@@ -262,17 +201,24 @@
       even if JS is slow or blocked.
     -->
     <noscript>
-      <div style="font-family:sans-serif;max-width:700px;margin:60px auto;padding:20px;text-align:center;">
-        <h1>MyRegister – Kenya's School Register Platform</h1>
-        <p>
-          MyRegister by <strong>Samuhia (Samuhia)</strong> is Kenya's free digital school register.
-          Mark attendance, send SMS to parents, and generate CBC/8-4-4 analytics reports.
-        </p>
-        <p>Please enable JavaScript to use MyRegister.</p>
-        <p>
-          Schools in <strong>Nairobi, Nakuru, Mombasa, Kisumu, Kiambu</strong> and across Kenya trust MyRegister
-          for daily attendance and parent communication.
-        </p>
+      <div style="font-family:sans-serif;max-width:700px;margin:60px auto;padding:20px;">
+        <h1>Shule Yangu: free school register, fees and parent SMS for Kenya</h1>
+        <p>No subscription, setup fee or per-student charge. Attendance with SMS to parents, M-PESA fee collection, receipts, fee structures and bursar accounts. Built by Samuhia.</p>
+        <p>You pay only for SMS (from KES 0.40 per SMS part), the transaction cost of fees paid online (1.5% plus 0.25%, capped at KES 200 for the service fee), and Excel ledgers if you download them (KES 200 monthly, 500 termly, 2,500 annual).</p>
+        <h2>Questions</h2>
+        <h3>Is Shule Yangu really free?</h3>
+        <p>Yes. There is no subscription, setup fee or per-student charge. The register, reports, fee structures, fee accounts and bursar logins cost nothing. You pay only for SMS you send, the transaction cost on fees paid online, and Excel ledgers if you download them.</p>
+        <h3>What does an SMS cost?</h3>
+        <p>One SMS part of up to 140 characters to one number uses 1 token. A token costs KES 0.70 for schools with up to 100 students, KES 0.50 for 101 to 300, and KES 0.40 above 300. Fee receipts use 3 tokens per SMS part. Every new school gets 50 free tokens.</p>
+        <h3>Who pays the cost of an online fee payment?</h3>
+        <p>Your school decides. Parents can carry all of it, the school can absorb all of it, or you split it by any percentage. The cost is Paystack's 1.5% of what the parent pays plus a 0.25% service fee capped at KES 200.</p>
+        <h3>Do parents need to install an app?</h3>
+        <p>No. Parents get SMS alerts and receipts, and can use WhatsApp to check balances, pay by M-PESA and fetch receipts.</p>
+        <h3>Can our bursar use it?</h3>
+        <p>Yes. The school admin approves up to two bursars. They set fee priority, record cash and bank payments, send receipts and download ledgers. They cannot change the school's payout account.</p>
+        <h3>Who is Samuhia?</h3>
+        <p>Samuhia builds and runs MyRegister and Shule Yangu. It is also the name schools and parents see on messages and payment prompts.</p>
+        <p>Please enable JavaScript to use Shule Yangu.</p>
       </div>
     </noscript>
 

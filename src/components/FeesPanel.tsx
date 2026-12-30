@@ -5,7 +5,7 @@ import { levelOf } from '../shared/classLevels';
 import {
   Bank, FeePayment, FeeSettings, FeeStructure, StudentAccount, getFeeSettings, listAccounts, listFeeBanks, listPayments, listStructures,
   saveFeeSettings, saveSettlementAccount, saveStudentFeeOverride, requestSettlementOtp, checkSettlementStatus,
-  Branding, adminRequestFeePayment, getBranding, getPaymentStatus, getStudentPhone, removeSchoolLogo, createSigningLink, saveSchoolBranding, saveSchoolLogo,
+  adminRequestFeePayment, getPaymentStatus, getStudentPhone,
 } from '../services/feesService';
 import { getFeePolicy, listBursars, type StaffMember } from '../services/financeService';
 import { EMPTY_POLICY, type FeePolicy } from '../shared/feeBooks';
@@ -73,7 +73,7 @@ export default function FeesPanel({ schoolId, viewer, classes, levels, yearLabel
         ))}
       </div>}
       {isAdmin && waiting > 0 && tab !== 'bursars' && <div className="notice" style={{ marginBottom: 12, borderLeft: '3px solid var(--gold)', cursor: 'pointer' }} onClick={() => setTab('bursars')}>A bursar is waiting for your approval. Tap to review.</div>}
-      {tab === 'setup' && isAdmin && <SetupTab schoolId={schoolId} settings={settings} onSaved={reload} toast={toast} />}
+      {tab === 'setup' && isAdmin && <SetupTab settings={settings} onSaved={reload} toast={toast} />}
       {tab === 'structure' && <StructureTab classes={classes} levels={levels} yearLabel={yearLabel} structures={structures} onChanged={reload} toast={toast} />}
       {tab === 'priority' && <PriorityTab policy={policy} structures={structures} onSaved={reload} toast={toast} />}
       {tab === 'accounts' && <AccountsTab accounts={accounts} structures={structures} levels={levels} yearLabel={yearLabel} viewer={viewer} openStudent={openStudent} onChanged={reload} toast={toast} />}
@@ -87,7 +87,7 @@ export default function FeesPanel({ schoolId, viewer, classes, levels, yearLabel
 }
 
 // ───────────────────────────────────────────────────────────────────────── Setup
-function SetupTab({ schoolId, settings, onSaved, toast }: { schoolId: string; settings: FeeSettings; onSaved: () => Promise<void>; toast: (m: string) => void }) {
+function SetupTab({ settings, onSaved, toast }: { settings: FeeSettings; onSaved: () => Promise<void>; toast: (m: string) => void }) {
   const existing = settings.parentSharePct;
   const [preset, setPreset] = useState<Preset>(existing === undefined ? null : existing === 100 ? 'parent' : existing === 0 ? 'school' : 'split');
   const [pct, setPct] = useState<string>(existing !== undefined && existing > 0 && existing < 100 ? String(existing) : '');
@@ -145,7 +145,6 @@ function SetupTab({ schoolId, settings, onSaved, toast }: { schoolId: string; se
         </div>
       </div>
       <SettlementCard settings={settings} onSaved={onSaved} toast={toast} />
-      <BrandingCard schoolId={schoolId} toast={toast} />
     </>
   );
 }
@@ -224,62 +223,6 @@ function PaymentsTab({ payments, accounts, viewer, onChanged, toast }: { payment
     <div className="card fin-narrow">
       {payments.length === 0 && <div className="card-body" style={{ fontSize: 13, color: 'var(--text-2)' }}>No payments yet.</div>}
       {payments.map(p => <PaymentRow key={p.id} p={p} title={byStudent.get(p.studentId)?.studentName ?? 'Student'} viewer={viewer} onChanged={onChanged} toast={toast} />)}
-    </div>
-  );
-}
-
-// ───────────────────────────────────────────────────────────────────────── Branding (white label)
-function BrandingCard({ schoolId, toast }: { schoolId: string; toast: (m: string) => void }) {
-  const [b, setB] = useState<Required<Omit<Branding, 'hasLogo'>>>({ displayName: '', tagline: '', address: '', phone: '', email: '', accent: '#00a07a', footerNote: '' });
-  const [hasLogo, setHasLogo] = useState(false); const [preview, setPreview] = useState(''); const [busy, setBusy] = useState(false);
-  useEffect(() => { void getBranding(schoolId).then(x => { setB(v => ({ ...v, ...Object.fromEntries(Object.entries(x).filter(([, val]) => typeof val === 'string')) })); setHasLogo(!!x.hasLogo); }).catch(() => undefined); }, [schoolId]);
-  const set = (k: keyof typeof b) => (e: { target: { value: string } }) => setB({ ...b, [k]: e.target.value });
-  async function save() { setBusy(true); try { await saveSchoolBranding(b); toast('Saved.'); } catch (e) { toast(errMsg(e)); } setBusy(false); }
-  async function openSigning() {
-    const tab = window.open('', '_blank'); // opened during the click so it is not blocked
-    try { const { url } = await createSigningLink({}); if (tab) tab.location.href = url; else window.location.assign(url); }
-    catch (e) { tab?.close(); toast(errMsg(e)); }
-  }
-  function pick(file: File | undefined) {
-    if (!file) return;
-    if (file.size > 500 * 1024) return toast('That logo is larger than 500 KB. Please use a smaller image.');
-    if (!/^image\/(png|jpeg|webp)$/.test(file.type)) return toast('Use a PNG, JPG or WebP image.');
-    const r = new FileReader();
-    r.onload = async () => {
-      const url = String(r.result); setBusy(true);
-      try { await saveSchoolLogo({ base64: url.slice(url.indexOf(',') + 1) }); setPreview(url); setHasLogo(true); toast('Logo saved.'); } catch (e) { toast(errMsg(e)); }
-      setBusy(false);
-    };
-    r.readAsDataURL(file);
-  }
-  const initials = (b.displayName || 'S').split(/\s+/).filter(w => /^[A-Za-z]/.test(w)).slice(0, 2).map(w => w[0].toUpperCase()).join('') || 'S';
-  return (
-    <div className="card" style={{ marginTop: 12 }}>
-      <div className="card-header"><div className="card-title">Receipts and documents (your branding)</div></div>
-      <div style={{ padding: '10px 14px' }}><button className="btn-secondary" onClick={openSigning}>Signature &amp; school stamp</button>
-        <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 4 }}>Opens a secure page. We text you a code first.</div></div>
-      <div className="card-body">
-        <p style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 10 }}>Receipts and fee structures carry your school's name and colours. Upload a clean logo (PNG, JPG or WebP, up to 500 KB). Without one, we design the header from your details and colour.</p>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 12, borderBottom: `3px solid ${b.accent}`, marginBottom: 12 }}>
-          {preview ? <img src={preview} alt="" style={{ maxHeight: 48, maxWidth: 140 }} /> : hasLogo ? <span className="tag tag-mint">Logo uploaded</span> : <div style={{ width: 44, height: 44, borderRadius: '50%', background: b.accent, color: '#fff', display: 'grid', placeItems: 'center', fontWeight: 700 }}>{initials}</div>}
-          <div style={{ minWidth: 0 }}><b style={{ fontSize: 14 }}>{b.displayName || 'Your school name'}</b><div style={{ fontSize: 11, color: 'var(--text-3)' }}>{b.tagline || b.address || 'Preview'}</div></div>
-        </div>
-        <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-          <label className="btn-secondary" style={{ cursor: 'pointer', flex: 1, textAlign: 'center' }}>{hasLogo ? 'Replace logo' : 'Upload logo'}<input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={e => { pick(e.target.files?.[0]); e.target.value = ''; }} /></label>
-          {hasLogo && <button className="btn-secondary" disabled={busy} onClick={async () => { setBusy(true); try { await removeSchoolLogo({}); setHasLogo(false); setPreview(''); } catch (e) { toast(errMsg(e)); } setBusy(false); }}>Remove</button>}
-        </div>
-        <div className="form-group"><label className="form-label">Name on documents</label><input className="form-input" maxLength={80} value={b.displayName} onChange={set('displayName')} /></div>
-        <div className="form-group"><label className="form-label">Tagline (optional)</label><input className="form-input" maxLength={100} value={b.tagline} onChange={set('tagline')} /></div>
-        <div className="form-group"><label className="form-label">Address</label><input className="form-input" maxLength={120} value={b.address} onChange={set('address')} /></div>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <div className="form-group" style={{ flex: 1 }}><label className="form-label">Phone</label><input className="form-input" maxLength={30} value={b.phone} onChange={set('phone')} /></div>
-          <div className="form-group" style={{ flex: 1 }}><label className="form-label">Email</label><input className="form-input" maxLength={80} value={b.email} onChange={set('email')} /></div>
-        </div>
-        <div className="form-group"><label className="form-label">Colour</label><input type="color" value={b.accent} onChange={set('accent')} style={{ width: 64, height: 36, border: 0, background: 'none' }} /></div>
-        <div className="form-group"><label className="form-label">Footer note (optional)</label><input className="form-input" maxLength={160} value={b.footerNote} onChange={set('footerNote')} placeholder="e.g. Fees are non-refundable." /></div>
-        <button className="btn-primary" style={{ width: '100%' }} disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save branding'}</button>
-        <p style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 8 }}>Every document ends with the Shule Yangu and Samuhia footer.</p>
-      </div>
     </div>
   );
 }

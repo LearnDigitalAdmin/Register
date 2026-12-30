@@ -18,6 +18,7 @@ const PATHS: Record<string, string> = {
   ledgers: 'M12 4v11M7 11l5 5 5-5M4 20h16',
   activity: 'M3 12h4l3-8 4 16 3-8h4',
   signature: 'M3 17c3 0 5-9 8-9 2 0-1 8 2 8 2 0 2-3 4-3 1 0 1 2 4 2M3 21h18',
+  documents: 'M6 3h9l4 4v14H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM8 17c2 0 3-5 5-5 1 0 0 4 1 4s1-1 3-1',
   search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4',
   more: 'M5 12h.01M12 12h.01M19 12h.01',
   signout: 'M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4M16 8l4 4-4 4M20 12H9',

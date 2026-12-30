@@ -35,6 +35,7 @@ import TermlyReportModal from '../components/TermlyReportModal';
 import WeeklyReportModal from '../components/WeeklyReportModal';
 import ClassSwitcher from '../components/ClassSwitcher';
 import MobileNav from '../components/MobileNav';
+import BrandingPanel from '../components/BrandingPanel';
 import PhoneCode from '../components/PhoneCode';
 import NavIcon from '../components/NavIcon';
 import { useBrand } from '../useBrand';
@@ -61,7 +62,7 @@ const STATUS_LABEL: Record<AttendanceStatus, string> = { present: 'P', absent: '
 
 function todayStr() { return new Date().toISOString().slice(0, 10); }
 
-type Panel = 'overview' | 'register' | 'students' | 'messages' | 'logs' | 'reports' | 'settings' | 'academicYears' | 'scheduling' | 'deskRequests' | 'fees';
+type Panel = 'overview' | 'register' | 'students' | 'messages' | 'logs' | 'reports' | 'settings' | 'academicYears' | 'scheduling' | 'deskRequests' | 'fees' | 'documents';
 
 // ─── Compose box with live full-message preview ───────────────────────────────
 function SmsComposeBox({
@@ -752,6 +753,7 @@ export default function AppDashboard() {
     { id: 'reports',   icon: '📊', label: 'Reports' },
     { id: 'academicYears', icon: '🎓', label: 'Academic Years', adminOnly: true },
     { id: 'fees', icon: '💳', label: 'School Fees' },
+    { id: 'documents', icon: '🖋️', label: 'Documents & Signature', adminOnly: true },
     { id: 'deskRequests', icon: '🛟', label: 'Desk requests', adminOnly: true },
     { id: 'settings',  icon: '⚙️', label: 'Settings', adminOnly: true },
   ];
@@ -1679,6 +1681,13 @@ export default function AppDashboard() {
         )}
 
         {/* ── SCHOOL FEES ───────────────────────────────────────────────── */}
+        {panel === 'documents' && isAdmin && (
+          <>
+            <div className="page-header"><div><div className="page-title">Documents &amp; Signature</div><div className="page-sub">Logo, colours, signature and stamp on receipts and fee structures</div></div></div>
+            <div className="page-body"><BrandingPanel schoolId={schoolId} toast={toast} /></div>
+          </>
+        )}
+
         {panel === 'fees' && (
           <>
             <div className="page-header"><div><div className="page-title">School Fees</div><div className="page-sub">Fee structure, balances and payments</div></div></div>

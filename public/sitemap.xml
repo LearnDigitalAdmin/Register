@@ -6,22 +6,22 @@
   <!-- Homepage / Landing page -->
   <url>
     <loc>https://myregister.co.ke/</loc>
-    <lastmod>2026-09-05</lastmod>
+    <lastmod>2026-12-29</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
     <xhtml:link rel="alternate" hreflang="en-KE" href="https://myregister.co.ke/"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://myregister.co.ke/"/>
     <image:image>
       <image:loc>https://myregister.co.ke/og-image.png</image:loc>
-      <image:title>MyRegister – Kenya's School Register Platform</image:title>
-      <image:caption>Digital attendance, instant parent SMS, CBC and 8-4-4 analytics — free for Kenyan schools. Built by Samuhia (Samuhia).</image:caption>
+      <image:title>Shule Yangu: Free School Register, Fees & Parent SMS in Kenya</image:title>
+      <image:caption>Free school register, fee collection and parent SMS for Kenyan schools.</image:caption>
     </image:image>
   </url>
 
   <!-- Sign Up -->
   <url>
     <loc>https://myregister.co.ke/signup</loc>
-    <lastmod>2026-09-05</lastmod>
+    <lastmod>2026-12-29</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
@@ -29,7 +29,7 @@
   <!-- Login -->
   <url>
     <loc>https://myregister.co.ke/login</loc>
-    <lastmod>2026-09-05</lastmod>
+    <lastmod>2026-12-29</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
   </url>

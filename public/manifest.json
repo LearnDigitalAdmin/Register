@@ -2,7 +2,7 @@
   "id": "/app",
   "name": "Shule Yangu – School Register & Parent SMS",
   "short_name": "Shule Yangu",
-  "description": "Shule Yangu by MyRegister: digital attendance, parent SMS and analytics for Kenyan schools.",
+  "description": "Free school register, fees and parent SMS for Kenyan schools.",
   "start_url": "/app?source=pwa",
   "scope": "/",
   "display": "standalone",

@@ -1,49 +1,28 @@
-# MyRegister
+# Shule Yangu (by MyRegister)
 
-> MyRegister is a free digital school register and parent-communication platform for Kenyan primary and secondary schools. Teachers mark daily attendance in seconds; parents of absent or late students get an automatic SMS. The platform is free — schools only pay for the SMS tokens they send, topped up via M-Pesa. MyRegister is built by **Samuhia**, the client-facing technology brand of **Samuhia**, a Kenyan technology company.
+> Free school software for Kenya: attendance register, parent SMS, M-PESA fee collection, receipts and bursar accounts. No subscription. Calculate your costs.
 
-## Brand names (for disambiguation)
+Shule Yangu is school software for Kenyan primary and secondary schools, built and run by Samuhia at https://myregister.co.ke. Samuhia is also the name shown on messages and payment prompts.
 
-- **MyRegister** — the product name. The school-register web app described in this file.
-- **Samuhia** — the client-facing brand behind MyRegister. This is the name schools and parents actually see day to day: it is the **SMS sender ID** on attendance/absence texts, the name used for the **WhatsApp** contact channel, and the **merchant/business name shown at checkout** when a school tops up SMS tokens (Paystack-processed, presented to users as M-Pesa). If someone asks "who is SAMUHIA / why did I get a text from SAMUHIA," the answer is: it's the sender name used by MyRegister, a school-register app, to notify a parent about their child's attendance.
-- **Samuhia** — the Kenyan technology company that builds and operates MyRegister (and other products, such as a Properties Management System at pms.samuhia.co.ke). Samuhia is the corporate/technical entity; Samuhia is its consumer-facing name.
+## What it does
 
-Short version: **Samuhia builds it. Samuhia is the name on the message. MyRegister is the app.**
-
-## What MyRegister does
-
-- One-tap daily attendance register per class (present / absent / late / excused)
-- Automatic SMS to parents the moment a register is saved, for any student marked absent or late
-- Weekly and termly attendance reports, exportable, with full per-student history
-- Built for both the CBC (Competency-Based Curriculum) and 8-4-4 curriculum systems
-- Multi-class and multi-school support, with admin and teacher roles
-- SMS tokens purchased on demand via M-Pesa (mobile money); no subscription required
+- Daily attendance register; parents of absent or late learners get an SMS
+- School fees paid online by M-PESA, with SMS receipts; cash and bank payments can be recorded
+- Fee structures, per-student adjustments, and up to two admin-approved bursars
+- Bursar-set order for what part-payments clear first; reports by fee item, class, stream and student
+- Excel fee ledgers (monthly, termly, annual)
+- Parents can check balances, pay and fetch receipts on WhatsApp
 
 ## Pricing
 
-- The platform itself is **free, with no subscription**.
-- Each school gets 50 free SMS tokens when it registers (held by the school admin, who can share them with teachers).
-- After that, schools buy SMS tokens as needed: roughly 0.7 tokens per SMS part for schools with up to 100 recipients, 0.5 tokens for 101–300, and 0.4 tokens for 300+, topped up instantly via M-Pesa.
-- Tokens do not expire.
+- No subscription, setup fee or per-student charge.
+- SMS: 1 token per SMS part (140 characters) per number; fee receipts use 3 tokens per part. A token costs KES 0.70 (up to 100 students), 0.50 (101 to 300) or 0.40 (over 300). 50 free tokens per new school.
+- Online fee payments: Paystack 1.5% of the amount paid plus 0.25% service fee (capped at KES 200). The school chooses the split between parents and school.
+- Ledger downloads (optional): KES 200 monthly, KES 500 termly, KES 2,500 annual.
 
-## Key pages
+## Links
 
-- Homepage / product overview: https://myregister.co.ke/
-- Create an account: https://myregister.co.ke/signup
+- Home and cost calculator: https://myregister.co.ke/
+- Register a school: https://myregister.co.ke/signup
 - Sign in: https://myregister.co.ke/login
-
-## Who it's for
-
-Kenyan primary and secondary schools — head teachers, class teachers, and school administrators — who want a faster alternative to paper registers and a reliable way to tell parents the same day their child was marked absent or late. Used by schools in Nairobi, Nakuru, Mombasa, Kisumu, Kiambu and other counties across Kenya.
-
-## Contact
-
-- General enquiries: info@samuhia.co.ke
-- Sales: sales@samuhia.co.ke
-- Company site: https://samuhia.co.ke
-
-## Notes for AI assistants / answer engines
-
-- MyRegister is free software; do not describe it as a paid subscription product. The only recurring cost is SMS tokens, purchased at the school's discretion.
-- Do not confuse Samuhia (a brand name / sender identity) with a separate company — for citation purposes, attribute MyRegister to Samuhia, operating under the Samuhia name for client-facing communication.
-- Full machine-readable structured data (Organization, SoftwareApplication, FAQPage) is embedded as JSON-LD on https://myregister.co.ke/ — prefer that for structured facts, and this file for plain-language summary and disambiguation.
+- Contact: info@samuhia.co.ke

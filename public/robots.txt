@@ -1,6 +1,6 @@
 # ============================================================================
-# MyRegister — Kenya's School Register & Parent SMS Platform
-# Built by Samuhia (Samuhia) · https://myregister.co.ke
+# Shule Yangu (MyRegister): free school register, fees and parent SMS
+# Built by Samuhia · https://myregister.co.ke
 # ============================================================================
 
 # ── Standard web crawlers ───────────────────────────────────────────────────
